@@ -40,6 +40,13 @@ tr.click{cursor:pointer}tr.click:hover{background:#262833}
 .range button.on{background:#2563eb;border-color:#2563eb;color:#fff}
 .range select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;margin-left:6px;font-size:15px}
 .range select.on{background:#2563eb;border-color:#2563eb;color:#fff}
+.cmpcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
+.cmpcard{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.cmpcard .nm{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.cmpcard .dot{width:11px;height:11px;border-radius:50%;flex:0 0 auto}
+.cmpcard .vl{font-size:24px;font-weight:800;margin:2px 0}
+.cmpcanvas{touch-action:pan-y;cursor:crosshair}
+.cmpinfo{min-height:22px;font-size:14px;color:#d7dae2;margin:6px 0 2px}
 .matoggles{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}.matoggle{border:1px solid #4a4e5e;background:#23252f;color:#f0f2f5;border-radius:999px;padding:4px 14px;cursor:pointer;font-size:14px}.matoggle.off{opacity:.35;text-decoration:line-through}.matoggle i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:7px;border-radius:2px}
 .indset{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;background:var(--panel2)}
 .indset summary{cursor:pointer;font-weight:700;font-size:15px}
@@ -166,7 +173,7 @@ function periodRangeHtml(){
     .map(([p,t])=>`<button data-period="${p}" class="${chartPeriod===p?"on":""}" onclick="setPeriod('${p}')">${t}</button>`).join("");
   const rng=[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]]
     .map(([m,t])=>`<button data-range="${m}" class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("");
-  return `<span class="range" style="flex:none">${minuteSel}${per}</span><span class="range" id="rangeWrap" style="flex:none${isMinute()?";display:none":""}">${rng}</span>`;
+  return `<span class="range" style="flex:none"><button onclick="scrollToCompare()" title="跳到下方走勢比較">比較</button>${minuteSel}${per}</span><span class="range" id="rangeWrap" style="flex:none${isMinute()?";display:none":""}">${rng}</span>`;
 }
 function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV5",JSON.stringify(indShow));}catch(e){}
   if(curBars)redrawChart();}
@@ -777,6 +784,201 @@ function drawChart(barsAll){
   };
 }
 let searchDetail=null;
+// --------------------------------------------------------- 走勢比較
+// 該股（粉）vs 大盤（黃）vs 類股（青）：以區間起始日收盤正規化為 0%.
+// TW benchmarks come from compare.json (lazy): TAIEX + official TWSE
+// sector index (peer-average fallback labelled 類股平均). US benchmarks
+// ride in gooaye.json compare: Nasdaq + sector ETF.
+let CMP=null, cmpLoading=null, cmpRange="1m", cmpCtx=null, cmpHover=null;
+const CMP_RANGES=[["1w","1週",6],["1m","1月",22],["6m","6月",127],
+  ["ytd","今年",0],["1y","1年",241]];
+const CMP_COLORS=["#f472b6","#ffc107","#22d3ee"];
+function compareHtml(){
+  const rng=CMP_RANGES.map(([k,t])=>
+    `<button data-cmp="${k}" class="${cmpRange===k?"on":""}" onclick="setCmpRange('${k}')">${t}</button>`).join("");
+  return `<h2 style="margin-top:22px" id="compareSec">走勢比較</h2>
+   <div class="cmpcards" id="cmpCards"><div class="small">比較資料載入中…</div></div>
+   <div class="row"><span class="range" style="flex:none">${rng}</span></div>
+   <div class="cmpinfo" id="cmpInfo"></div>
+   <canvas id="cmpChart" class="cmpcanvas" style="height:320px"></canvas>
+   <div class="note" id="cmpNote"></div>`;
+}
+function scrollToCompare(){
+  const el=document.querySelector("#compareSec");
+  if(el)el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+function setCmpRange(k){
+  cmpRange=k;cmpHover=null;
+  document.querySelectorAll("[data-cmp]").forEach(b=>
+    b.classList.toggle("on",b.dataset.cmp===k));
+  drawCompare();
+}
+function loadCompare(){
+  if(CMP)return Promise.resolve(CMP);
+  if(!cmpLoading)cmpLoading=fetch("compare.json").then(r=>{
+    if(!r.ok)throw new Error("compare "+r.status);return r.json();
+  }).then(d=>{CMP=d;return d;}).catch(e=>{cmpLoading=null;throw e;});
+  return cmpLoading;
+}
+// Align a benchmark (dates+values) onto stock dates, forward-filled.
+function cmpAlign(dates,vals,stockDates){
+  const out=[];let j=-1,last=null;
+  for(const d of stockDates){
+    while(j+1<dates.length&&dates[j+1]<=d){j++;if(vals[j])last=vals[j];}
+    out.push(last);
+  }
+  return out;
+}
+function cmpSeries(){
+  // -> [{name,color,vals(aligned to stock dates),latest}] or null
+  if(!cmpCtx)return null;
+  const bars=cmpCtx.bars||[];
+  if(bars.length<2)return null;
+  const stockDates=bars.map(b=>b[0]);
+  const list=[{name:cmpCtx.name,color:CMP_COLORS[0],
+    vals:bars.map(b=>b[4])}];
+  if(cmpCtx.market==="US"){
+    const c=GOO&&GOO.compare;
+    if(!c)return list;
+    list.push({name:"那斯達克指數",color:CMP_COLORS[1],
+      vals:cmpAlign(c.dates,c.nasdaq,stockDates)});
+    const m=(c.map||{})[cmpCtx.code];
+    if(m&&(c.sectors||{})[m[0]])
+      list.push({name:`${m[1]} ${m[0]}`,color:CMP_COLORS[2],
+        vals:cmpAlign(c.dates,c.sectors[m[0]],stockDates)});
+    return list;
+  }
+  if(!CMP)return null; // still loading
+  list.push({name:"加權指數",color:CMP_COLORS[1],
+    vals:cmpAlign(CMP.dates,CMP.taiex,stockDates)});
+  const ind=(CMP.industry||{})[cmpCtx.code];
+  if(ind){
+    const [ic,indName,idxName]=ind;
+    if(idxName&&(CMP.sectors||{})[idxName])
+      list.push({name:idxName,color:CMP_COLORS[2],
+        vals:cmpAlign(CMP.dates,CMP.sectors[idxName],stockDates)});
+    else if((CMP.peer||{})[ic])
+      list.push({name:`${indName}類股平均`,color:CMP_COLORS[2],
+        vals:cmpAlign(CMP.dates,CMP.peer[ic],stockDates)});
+  }
+  return list;
+}
+function cmpSlice(bars){
+  const n=bars.length;
+  if(cmpRange==="ytd"){
+    const yr=bars[n-1][0].slice(0,4);
+    let s=n-1;while(s>0&&bars[s-1][0].slice(0,4)===yr)s--;
+    return [s,n];
+  }
+  const pts=(CMP_RANGES.find(r=>r[0]===cmpRange)||[])[2]||22;
+  return [Math.max(0,n-pts),n];
+}
+function drawCompare(){
+  const cv=document.querySelector("#cmpChart");
+  const cards=document.querySelector("#cmpCards");
+  const info=document.querySelector("#cmpInfo");
+  const note=document.querySelector("#cmpNote");
+  if(!cv||!cmpCtx||!cv.clientWidth)return;
+  if(cmpCtx.note){cards.innerHTML=`<div class="small">${esc(cmpCtx.note)}</div>`;
+    info.textContent="";note.textContent="";cv.style.display="none";return;}
+  cv.style.display="";
+  const list=cmpSeries();
+  if(!list){cards.innerHTML=`<div class="small">比較資料載入中…</div>`;return;}
+  const bars=cmpCtx.bars,[s,e]=cmpSlice(bars);
+  const dates=bars.slice(s,e).map(b=>b[0]);
+  const norm=list.map(sr=>{
+    const vals=sr.vals.slice(s,e);
+    const base=vals.find(v=>v);
+    return {...sr,vals,pct:vals.map(v=>(v&&base)?(v/base-1)*100:null),
+      latest:[...sr.vals].reverse().find(v=>v)??null,
+      change:(base&&vals[vals.length-1])?(vals[vals.length-1]/base-1)*100:null};
+  });
+  cards.innerHTML=norm.map(sr=>`<div class="cmpcard">
+    <div class="nm"><span class="dot" style="background:${sr.color}"></span>${esc(sr.name)}</div>
+    <div class="vl">${fmt(sr.latest)}</div>
+    <div class="${cls(sr.change)}">${sr.change>0?"+":""}${fmt(sr.change)}% <span class="mut" style="font-size:13px">區間漲跌</span></div>
+  </div>`).join("");
+  const hi0=cmpHover!=null?cmpHover:dates.length-1;
+  info.innerHTML=`<b>${esc(dates[hi0]||"")}</b>　`+norm.map(sr=>
+    `<span style="color:${sr.color}">${esc(sr.name)}</span> <span class="${cls(sr.pct[hi0])}">${sr.pct[hi0]>0?"+":""}${fmt(sr.pct[hi0])}%</span>`).join("　");
+  note.textContent=cmpCtx.market==="US"
+    ?"以區間起始日收盤正規化為 0%；大盤為那斯達克綜合指數，類股以對應類股 ETF 表示（Yahoo Finance）。日K歷史約300個交易日，比較區間最長1年。"
+    :"以區間起始日收盤正規化為 0%；類股為證交所官方類股指數，無官方指數之產業（文化創意／農業科技／存託憑證）以同產業上市櫃個股等權平均計算並標示「類股平均」。日K歷史約300個交易日，比較區間最長1年。";
+  const W=cv.width=cv.clientWidth*2,H=cv.height=640;
+  const ctx=cv.getContext("2d");
+  const padL=16,padR=118,padT=26,padB=52;
+  const all=norm.flatMap(sr=>sr.pct.filter(v=>v!=null));
+  let hi=Math.max(...all,0),lo=Math.min(...all,0);
+  const pad=(hi-lo)*0.12||1;hi+=pad;lo-=pad;
+  const X=i=>padL+(dates.length<2?0:i/(dates.length-1))*(W-padL-padR);
+  const Y=v=>padT+(hi-v)/(hi-lo)*(H-padT-padB);
+  ctx.clearRect(0,0,W,H);ctx.font="22px sans-serif";
+  for(let g=0;g<=4;g++){
+    const v=lo+(hi-lo)*g/4,y=Y(v);
+    ctx.strokeStyle="#2a2c36";ctx.beginPath();
+    ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillStyle="#9ea3af";
+    ctx.fillText((v>0?"+":"")+v.toFixed(1)+"%",W-padR+10,y+7);
+  }
+  ctx.strokeStyle="#6b7280";ctx.setLineDash([6,6]);ctx.beginPath();
+  ctx.moveTo(padL,Y(0));ctx.lineTo(W-padR,Y(0));ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle="#9ea3af";
+  const ticks=Math.min(5,dates.length);
+  for(let t=0;t<ticks;t++){
+    const i=Math.round(t*(dates.length-1)/Math.max(1,ticks-1));
+    const label=dates[i].slice(5).replace("-","/");
+    ctx.fillText(label,Math.min(X(i)-28,W-padR-56),H-16);
+  }
+  for(const sr of norm){
+    ctx.beginPath();let started=false;
+    sr.pct.forEach((v,i)=>{
+      if(v==null){started=false;return;}
+      if(!started){ctx.moveTo(X(i),Y(v));started=true;}
+      else ctx.lineTo(X(i),Y(v));
+    });
+    ctx.strokeStyle=sr.color;ctx.lineWidth=3;ctx.stroke();
+  }
+  if(cmpHover!=null&&dates[cmpHover]){
+    ctx.strokeStyle="#8a8f9c";ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(X(cmpHover),padT);ctx.lineTo(X(cmpHover),H-padB);ctx.stroke();
+    for(const sr of norm){
+      const v=sr.pct[cmpHover];if(v==null)continue;
+      ctx.beginPath();ctx.arc(X(cmpHover),Y(v),7,0,7);
+      ctx.fillStyle=sr.color;ctx.fill();
+      ctx.strokeStyle="#121318";ctx.lineWidth=2;ctx.stroke();
+    }
+  }
+}
+function initCompare(ctx){
+  cmpCtx=ctx;cmpHover=null;
+  const cv=document.querySelector("#cmpChart");
+  if(cv&&!cv.dataset.bound){
+    cv.dataset.bound="1";
+    const pick=e=>{
+      if(!cmpCtx||cmpCtx.note)return;
+      const r=cv.getBoundingClientRect();
+      const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+      const [s,e2]=cmpSlice(cmpCtx.bars),n=e2-s;
+      const padL=8,padR=59; // half of canvas pads (2x backing store)
+      const i=Math.round((x-padL)/Math.max(1,r.width-padL-padR)*(n-1));
+      cmpHover=Math.max(0,Math.min(n-1,i));drawCompare();
+    };
+    cv.addEventListener("mousemove",pick);
+    cv.addEventListener("touchmove",pick,{passive:true});
+    cv.addEventListener("mouseleave",()=>{cmpHover=null;drawCompare();});
+  }
+  if(ctx.market==="TW"&&!ctx.note&&!CMP){
+    drawCompare();
+    loadCompare().then(()=>drawCompare()).catch(()=>{
+      const cards=document.querySelector("#cmpCards");
+      if(cards)cards.innerHTML=`<div class="small">比較資料載入失敗，請稍後再試。</div>`;
+    });
+  }else drawCompare();
+}
+let cmpResizeT=null;
+window.addEventListener("resize",()=>{clearTimeout(cmpResizeT);
+  cmpResizeT=setTimeout(()=>{if(cmpCtx)drawCompare();},150);});
 function chipsHtml(ch){
   if(!ch)return `<div class="small">籌碼資料暫無（法人／融資／集保來源未公布或抓取失敗）。</div>`;
   const lots=v=>v==null?"—":`<span class="${cls(v)}">${v>0?"+":""}${fmt(v,0)}張</span>`;
@@ -849,6 +1051,7 @@ function openDetail(code){
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      ${(()=>{const fut=(d.events||[]).filter(ev=>ev.date>(bars[bars.length-1]||[])[0]);
        return fut.length?`<div class="note">即將到來：${fut.map(ev=>`${ev.date.slice(5).replace("-","/")} ${esc(ev.label)}`).join("　・　")}</div>`:"";})()}
+     ${compareHtml()}
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
      <span class="small">MACD柱 <span class="${cls(hist[i])}">${hist[i]>0?"+":""}${fmt(hist[i])}</span>　KD K${fmt(ks[i],0)} D${fmt(ds[i],0)}</span></div>
      <h2 style="margin-top:20px">訊號（近20日）</h2>
@@ -872,6 +1075,9 @@ function openDetail(code){
   drawChart(bars);
   if(chartPeriod==="month"||chartPeriod==="week")ensurePeriodBars(chartPeriod);
   if(!d.chips&&code!=="大盤")loadChipsInto(code);
+  initCompare(code==="大盤"
+    ?{market:"TW",code,name:d.name,bars,note:"加權指數本身即大盤，無比較對象；個股明細可與加權指數及所屬類股比較。"}
+    :{market:"TW",code,name:d.name,bars});
 }
 function setRange(m){
   // Redraw chart only (no detail re-render) so scroll position is kept.
@@ -992,6 +1198,7 @@ function openUsDetail(c){
      <div class="small period-note" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
+     ${compareHtml()}
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
      <span class="small">MACD柱 <span class="${cls(hist[i])}">${hist[i]>0?"+":""}${fmt(hist[i])}</span>　KD K${fmt(ks[i],0)} D${fmt(ds[i],0)}</span></div>
      <h2 style="margin-top:20px">訊號（近20日）</h2>
@@ -1003,6 +1210,7 @@ function openUsDetail(c){
    </div>`;
   window.scrollTo(0,0);
   curBars=bars;curDetail={market:"US",cost:{},events:[]};curMonthly=c.monthlyBars||null;curWeekly=c.weeklyBars||null;curMinute=c.minuteBars||null;drawChart(bars);
+  initCompare({market:"US",code:c.symbol,name:c.name,bars});
 }
 
 // ------------------------------------------------------------- 股票搜尋

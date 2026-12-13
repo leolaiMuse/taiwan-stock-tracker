@@ -26,6 +26,7 @@ DATA_PATH = os.path.join(HERE, "data.json")
 GOOAYE_PATH = os.path.join(HERE, "gooaye.json")
 SEARCH_PATH = os.path.join(HERE, "search.json")
 CHIPS_PATH = os.path.join(HERE, "chips.json")
+COMPARE_PATH = os.path.join(HERE, "compare.json")
 TPE = timezone(timedelta(hours=8))
 HIST_BARS = 300  # ~14 months: 1-year view (240) + MA240 年線 headroom
 MONTHLY_BARS = 60  # ~5 years of monthly bars for 月K (separate from daily)
@@ -1028,6 +1029,61 @@ def section_pullback(rows, date):
             "note": "評分：MA20正乖離幅度、RSI/KD過熱、量價背離、長上影線、融資大增、法人賣超；成交額1.5億以上、乖離大於+5%個股。融資與法人資料為最近一批盤後數字。僅供參考，非投資建議，不保證回檔。"}
 
 
+# US 走勢比較 benchmarks: Nasdaq Composite + sector ETF per card.
+# VT/VOO/QQQ are ETFs themselves -> benchmark only, no sector line.
+US_SECTOR_ETF = {
+    "NVDA": ("SMH", "半導體ETF"), "AVGO": ("SMH", "半導體ETF"),
+    "MRVL": ("SMH", "半導體ETF"), "AMD": ("SMH", "半導體ETF"),
+    "LITE": ("SMH", "半導體ETF"),
+    "AAPL": ("XLK", "科技ETF"), "DELL": ("XLK", "科技ETF"),
+    "CRWV": ("XLK", "科技ETF"),
+    "GOOGL": ("XLC", "通訊服務ETF"), "META": ("XLC", "通訊服務ETF"),
+    "CAT": ("XLI", "工業ETF"), "VRT": ("XLI", "工業ETF"),
+    "COST": ("XLP", "必需消費ETF"),
+    "PANW": ("CIBR", "網路安全ETF"), "CRWD": ("CIBR", "網路安全ETF"),
+    "XYZ": ("XLF", "金融ETF"), "BRK": ("XLF", "金融ETF"),
+    "TDOC": ("XLV", "醫療ETF"),
+}
+
+
+def refresh_gooaye_compare(goo):
+    """Refresh goo['compare']: Nasdaq (^IXIC) + sector-ETF daily closes
+    (last HIST_BARS) aligned to Nasdaq dates, for the US 走勢比較
+    section. A failed series keeps its previous values."""
+    old = goo.get("compare") or {}
+    old_dates = old.get("dates") or []
+    series = {}  # symbol -> {date: close}
+    if old.get("nasdaq"):
+        series["^IXIC"] = {d: v for d, v in zip(old_dates, old["nasdaq"])
+                           if v}
+    for sym, vals in (old.get("sectors") or {}).items():
+        series[sym] = {d: v for d, v in zip(old_dates, vals) if v}
+    wanted = ["^IXIC"] + sorted({v[0] for v in US_SECTOR_ETF.values()})
+    updated = 0
+    for sym in wanted:
+        try:
+            chart = yahoo_chart(sym, "2y", "1d")
+            bars = (chart or {}).get("bars") or []
+            if len(bars) >= 20:
+                series[sym] = {b[0]: b[4] for b in bars}
+                updated += 1
+        except Exception as e:
+            print(f"gooaye compare {sym} failed:", e, file=sys.stderr)
+    if "^IXIC" not in series or not series["^IXIC"]:
+        return False
+    dates = sorted(series["^IXIC"])[-HIST_BARS:]
+    goo["compare"] = {
+        "dates": dates,
+        "nasdaq": [series["^IXIC"].get(d) for d in dates],
+        "sectors": {sym: [series.get(sym, {}).get(d) for d in dates]
+                    for sym in wanted[1:]},
+        "map": {k: list(v) for k, v in US_SECTOR_ETF.items()},
+    }
+    print(f"gooaye compare: {updated}/{len(wanted)} series refreshed, "
+          f"{len(dates)} dates {dates[0]}..{dates[-1]}")
+    return updated > 0
+
+
 def refresh_gooaye():
     """Refresh prices in gooaye.json (Gooaye podcast tracking).
 
@@ -1111,7 +1167,12 @@ def refresh_gooaye():
                 for m in card.get("mentions", [])
                 if m.get("publishedDate"))
         time.sleep(0.02)
-    if ok:
+    try:
+        cmp_ok = refresh_gooaye_compare(goo)
+    except Exception as e:
+        cmp_ok = False
+        print("gooaye compare failed:", e, file=sys.stderr)
+    if ok or cmp_ok:
         goo["generatedAt"] = datetime.now(TPE).isoformat()
         with open(GOOAYE_PATH, "w", encoding="utf-8") as f:
             json.dump(goo, f, ensure_ascii=False, separators=(",", ":"))
@@ -1862,7 +1923,180 @@ def build_search(rows, date):
             build_search_period(universe, stored, date, _kind)
         except Exception as e:
             print(f"search {_kind} failed:", e, file=sys.stderr)
+    try:
+        build_compare(universe, stored, all_dates, date)
+    except Exception as e:
+        print("compare failed:", e, file=sys.stderr)
 
+
+# --------------------------------------------------------- 走勢比較 compare
+# Industry classification (TWSE/TPEx unified codes) -> display name.
+# Official TWSE sector index is "<name>類指數" for most industries;
+# 綜合/文化創意/農業科技/電子商務/存託憑證 have no official sector
+# index, so those fall back to an equal-weighted peer average computed
+# from stored daily closes (labelled 類股平均 in the UI).
+INDUSTRY_NAMES = {
+    "01": "水泥", "02": "食品", "03": "塑膠", "04": "紡織纖維",
+    "05": "電機機械", "06": "電器電纜", "08": "玻璃陶瓷", "09": "造紙",
+    "10": "鋼鐵", "11": "橡膠", "12": "汽車", "14": "建材營造",
+    "15": "航運", "16": "觀光餐旅", "17": "金融保險", "18": "貿易百貨",
+    "19": "綜合", "20": "其他", "21": "化學", "22": "生技醫療",
+    "23": "油電燃氣", "24": "半導體", "25": "電腦及週邊設備",
+    "26": "光電", "27": "通信網路", "28": "電子零組件", "29": "電子通路",
+    "30": "資訊服務", "31": "其他電子", "32": "文化創意",
+    "33": "農業科技", "34": "電子商務", "35": "綠能環保",
+    "36": "數位雲端", "37": "運動休閒", "38": "居家生活",
+    "91": "存託憑證",
+}
+INDUSTRY_NO_INDEX = {"19", "32", "33", "34", "91"}
+
+
+def _industry_index_name(code):
+    if code in INDUSTRY_NO_INDEX or code not in INDUSTRY_NAMES:
+        return None
+    return INDUSTRY_NAMES[code] + "類指數"
+
+
+def fetch_industry_map(old_map):
+    """{code: industryCode} from TWSE/TPEx company basic info openapi.
+    Each source falls back to the previous map on failure."""
+    out = dict(old_map or {})
+    try:
+        rows = fetch_json(
+            "https://openapi.twse.com.tw/v1/opendata/t187ap03_L")
+        got = {str(r.get("公司代號", "")).strip():
+               str(r.get("產業別", "")).strip() for r in rows}
+        got = {c: v for c, v in got.items() if c and v}
+        if len(got) > 500:
+            out.update(got)
+    except Exception as e:
+        print("industry TWSE failed:", e, file=sys.stderr)
+    try:
+        rows = fetch_json(
+            "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O")
+        got = {str(r.get("SecuritiesCompanyCode", "")).strip():
+               str(r.get("SecuritiesIndustryCode", "")).strip()
+               for r in rows}
+        got = {c: v for c, v in got.items() if c and v}
+        if len(got) > 300:
+            out.update(got)
+    except Exception as e:
+        print("industry TPEx failed:", e, file=sys.stderr)
+    return out
+
+
+def _twse_sector_day(iso):
+    """{indexName: value} for one date (TWSE MI_INDEX type=IND:
+    發行量加權股價指數 + all sector indices)."""
+    url = ("https://www.twse.com.tw/exchangeReport/MI_INDEX"
+           f"?response=json&date={iso.replace('-', '')}&type=IND")
+    d = fetch_json(url)
+    out = {}
+    for table in d.get("tables", [])[:1]:
+        for r in table.get("data", []):
+            v = num(r[1]) if len(r) > 1 else None
+            if v is not None:
+                out[str(r[0]).strip()] = v
+    return out
+
+
+def _peer_average_series(codes, stored, all_dates):
+    """Equal-weighted chained index (start 100) of peer daily closes."""
+    level, series = 100.0, []
+    for i, d in enumerate(all_dates):
+        if i:
+            prev = all_dates[i - 1]
+            rets = []
+            for c in codes:
+                cur = (stored.get(c) or {}).get(d)
+                old = (stored.get(c) or {}).get(prev)
+                if cur and old and old[3]:
+                    rets.append(cur[3] / old[3] - 1)
+            if rets:
+                level *= 1 + sum(rets) / len(rets)
+        series.append(round(level, 2))
+    return series
+
+
+def build_compare(universe, stored, all_dates, date):
+    """Emit compare.json for the 走勢比較 section: TAIEX + official TWSE
+    sector-index history aligned to all_dates (fetched per missing date
+    from MI_INDEX IND; first run backfills ~300 dates, later runs only
+    append the new trading day), industry map for every searchable
+    stock, and peer-average series for industries without an official
+    sector index. Frontend lazy-loads it when a detail page opens."""
+    old = {}
+    try:
+        with open(COMPARE_PATH, encoding="utf-8") as f:
+            old = json.load(f)
+    except Exception:
+        pass
+    # Rebuild {indexName: {date: value}} from the previous file.
+    hist = {}
+    old_dates = old.get("dates") or []
+    for name, vals in (old.get("sectors") or {}).items():
+        hist[name] = {d: v for d, v in zip(old_dates, vals) if v}
+    hist["發行量加權股價指數"] = {
+        d: v for d, v in zip(old_dates, old.get("taiex") or []) if v}
+    missing = [d for d in all_dates
+               if d not in hist["發行量加權股價指數"]]
+    if missing:
+        print(f"compare sector-index backfill {len(missing)} dates")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(iso):
+            for attempt in range(2):
+                try:
+                    return iso, _twse_sector_day(iso)
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(2)
+            return iso, {}
+
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for iso, vals in ex.map(one, missing):
+                for name, v in vals.items():
+                    hist.setdefault(name, {})[iso] = v
+    ind_map = fetch_industry_map(
+        {c: v[0] for c, v in (old.get("industry") or {}).items()})
+    industry = {}
+    for code in sorted(universe):
+        ic = ind_map.get(code)
+        if ic and ic in INDUSTRY_NAMES:
+            industry[code] = [ic, INDUSTRY_NAMES[ic],
+                              _industry_index_name(ic)]
+    # Peer-average fallback for industries with no official index.
+    peer = {}
+    by_ind = {}
+    for code, (ic, _name, idx_name) in industry.items():
+        if idx_name is None:
+            by_ind.setdefault(ic, []).append(code)
+    for ic, codes in sorted(by_ind.items()):
+        if len(codes) >= 2:
+            peer[ic] = _peer_average_series(codes, stored, all_dates)
+    wanted = {v[2] for v in industry.values() if v[2]}
+    sectors = {name: [hist.get(name, {}).get(d) for d in all_dates]
+               for name in sorted(wanted)}
+    out = {
+        "generatedAt": datetime.now(TPE).isoformat(),
+        "date": date,
+        "dates": all_dates,
+        "taiex": [hist["發行量加權股價指數"].get(d) for d in all_dates],
+        "sectors": sectors,
+        "peer": peer,
+        "peerCounts": {ic: len(c) for ic, c in by_ind.items()},
+        "industry": industry,
+    }
+    with open(COMPARE_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    have_taiex = sum(1 for v in out["taiex"] if v)
+    have_sector = sum(1 for vals in sectors.values()
+                      if sum(1 for v in vals if v) >= len(all_dates) * 0.9)
+    print(f"compare: industry {len(industry)}/{len(universe)} stocks, "
+          f"taiex {have_taiex}/{len(all_dates)} dates, sector indices "
+          f"{have_sector}/{len(sectors)} near-full, peer fallback "
+          f"{ {ic: len(c) for ic, c in by_ind.items()} }, "
+          f"{os.path.getsize(COMPARE_PATH)/1e6:.2f}MB")
 
 
 def load_old():
