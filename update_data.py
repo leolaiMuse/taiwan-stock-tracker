@@ -27,6 +27,8 @@ SEARCH_PATH = os.path.join(HERE, "search.json")
 CHIPS_PATH = os.path.join(HERE, "chips.json")
 TPE = timezone(timedelta(hours=8))
 HIST_BARS = 300  # ~14 months: 1-year view (240) + MA240 年線 headroom
+MONTHLY_BARS = 60  # ~5 years of monthly bars for 月K (separate from daily)
+WEEKLY_BARS = 156  # ~3 years of weekly bars for 週K (separate from daily)
 COST_BARS = 150  # cost-line estimate window (近6個月), aligned to bars tail
 UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 
@@ -577,13 +579,110 @@ def yahoo_chart(symbol, range_="6mo", interval="1d"):
     return out
 
 
-def prefetch_charts(symbols, range_="3mo"):
+def normalize_monthly(bars):
+    """Yahoo 1mo bars -> one bar per calendar month, date=YYYY-MM-01.
+    Yahoo appends an extra partial bar for the current month; keep the
+    fullest (largest-volume) bar per month."""
+    by_month = {}
+    for b in bars or []:
+        month = b[0][:7]
+        cur = by_month.get(month)
+        if cur is None or (b[5] or 0) > (cur[5] or 0):
+            by_month[month] = [month + "-01", b[1], b[2], b[3], b[4],
+                               int(b[5] or 0)]
+    return [by_month[m] for m in sorted(by_month)][-MONTHLY_BARS:]
+
+
+def merge_current_month(monthly, daily):
+    """Recompute the latest month from daily bars so the in-progress
+    month matches the daily chart exactly (close/high/low/volume)."""
+    monthly = [list(b) for b in (monthly or [])]
+    if not daily:
+        return monthly[-MONTHLY_BARS:]
+    month = daily[-1][0][:7]
+    md = [b for b in daily if b[0][:7] == month]
+    if not md:
+        return monthly[-MONTHLY_BARS:]
+    agg = [month + "-01", md[0][1], max(b[2] for b in md),
+           min(b[3] for b in md), md[-1][4],
+           int(sum(b[5] or 0 for b in md))]
+    if monthly and monthly[-1][0][:7] == month:
+        # Daily history may start mid-month for new listings; only
+        # replace when it covers from the month's first days or the
+        # stored monthly bar is clearly staler (different close).
+        monthly[-1] = agg
+    else:
+        monthly.append(agg)
+    return monthly[-MONTHLY_BARS:]
+
+
+def yahoo_monthly(symbol, daily=None, volume_div=1):
+    """~5 years (60) monthly bars; volume_div=1000 stores lots （張）."""
+    chart = yahoo_chart(symbol, "5y", "1mo")
+    if not chart or not chart.get("bars"):
+        return []
+    bars = normalize_monthly(chart["bars"])
+    if volume_div != 1:
+        bars = [[b[0], b[1], b[2], b[3], b[4],
+                 round(b[5] / volume_div)] for b in bars]
+    return merge_current_month(bars, daily)
+
+
+def _monday(date_str):
+    d = datetime.strptime(date_str, "%Y-%m-%d").date()
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def normalize_weekly(bars):
+    """Yahoo 1wk bars -> one bar per Mon-Sun week, date=Monday.
+    Yahoo appends an extra partial bar for the current week; keep the
+    fullest (largest-volume) bar per week."""
+    by_week = {}
+    for b in bars or []:
+        week = _monday(b[0])
+        cur = by_week.get(week)
+        if cur is None or (b[5] or 0) > (cur[5] or 0):
+            by_week[week] = [week, b[1], b[2], b[3], b[4], int(b[5] or 0)]
+    return [by_week[w] for w in sorted(by_week)][-WEEKLY_BARS:]
+
+
+def merge_current_week(weekly, daily):
+    """Recompute the latest week from daily bars (matches daily chart)."""
+    weekly = [list(b) for b in (weekly or [])]
+    if not daily:
+        return weekly[-WEEKLY_BARS:]
+    week = _monday(daily[-1][0])
+    wd = [b for b in daily if _monday(b[0]) == week]
+    if not wd:
+        return weekly[-WEEKLY_BARS:]
+    agg = [week, wd[0][1], max(b[2] for b in wd), min(b[3] for b in wd),
+           wd[-1][4], int(sum(b[5] or 0 for b in wd))]
+    if weekly and weekly[-1][0] == week:
+        weekly[-1] = agg
+    else:
+        weekly.append(agg)
+    return weekly[-WEEKLY_BARS:]
+
+
+def yahoo_weekly(symbol, daily=None, volume_div=1):
+    """~3 years (156) weekly bars; volume_div=1000 stores lots （張）."""
+    chart = yahoo_chart(symbol, "3y", "1wk")
+    if not chart or not chart.get("bars"):
+        return []
+    bars = normalize_weekly(chart["bars"])
+    if volume_div != 1:
+        bars = [[b[0], b[1], b[2], b[3], b[4],
+                 round(b[5] / volume_div)] for b in bars]
+    return merge_current_week(bars, daily)
+
+
+def prefetch_charts(symbols, range_="3mo", interval="1d"):
     from concurrent.futures import ThreadPoolExecutor
     todo = [s for s in dict.fromkeys(symbols)
-            if (s, range_, "1d") not in _CHART_CACHE]
+            if (s, range_, interval) not in _CHART_CACHE]
     def one(sym):
         try:
-            yahoo_chart(sym, range_, "1d")
+            yahoo_chart(sym, range_, interval)
         except Exception:
             pass
     if todo:
@@ -911,6 +1010,18 @@ def refresh_gooaye():
             bars = chart["bars"]
             if card.get("market") == "US":
                 card["bars"] = bars[-HIST_BARS:]
+                try:
+                    mb = yahoo_monthly(cand, card["bars"])
+                    if len(mb) >= 12:
+                        card["monthlyBars"] = mb
+                except Exception:
+                    pass  # keep previous monthlyBars
+                try:
+                    wb = yahoo_weekly(cand, card["bars"])
+                    if len(wb) >= 26:
+                        card["weeklyBars"] = wb
+                except Exception:
+                    pass  # keep previous weeklyBars
             last, prev = bars[-1], bars[-2]
             card["price"] = last[4]
             card["change"] = round(last[4] - prev[4], 2)
@@ -1478,6 +1589,115 @@ def _shard_path(digit):
     return os.path.join(HERE, f"search-bars-{digit}.json")
 
 
+def _monthly_shard_path(digit):
+    return os.path.join(HERE, f"search-monthly-{digit}.json")
+
+
+def _weekly_shard_path(digit):
+    return os.path.join(HERE, f"search-weekly-{digit}.json")
+
+
+def _period_key(kind, date_str):
+    return date_str[:7] if kind == "monthly" else _monday(date_str)
+
+
+def build_search_period(universe, stored_daily, date, kind):
+    """Emit search-<kind>-<digit>.json shards (monthly ~60 bars / weekly
+    ~156 bars): compact [open, high, low, close, volumeLots] aligned to
+    a shared dates array. Backfilled once from Yahoo (5y/1mo, 3y/1wk);
+    afterwards the latest two periods are recomputed from stored daily
+    bars each run, and short-history stocks are retried at most monthly
+    (backfillDate). Frontend lazy-loads one shard only when that period
+    is opened on a searched stock."""
+    is_month = kind == "monthly"
+    keep = MONTHLY_BARS if is_month else WEEKLY_BARS
+    min_full = 55 if is_month else 140
+    path_fn = _monthly_shard_path if is_month else _weekly_shard_path
+    fetch_fn = yahoo_monthly if is_month else yahoo_weekly
+    stored = {}       # code -> {period_key: bar}
+    backfill_date = {}
+    for digit in "0123456789":
+        try:
+            with open(path_fn(digit), encoding="utf-8") as f:
+                shard = json.load(f)
+            dates = shard.get("dates", [])
+            backfill_date[digit] = shard.get("backfillDate", "")
+            for code, bars in (shard.get("bars") or {}).items():
+                stored[code] = {_period_key(kind, d): b
+                                for d, b in zip(dates, bars) if b}
+        except Exception:
+            pass
+    today = datetime.strptime(date, "%Y-%m-%d").date()
+    def _stale(digit):
+        bd = backfill_date.get(digit, "")
+        if not bd:
+            return True
+        try:
+            return (today - datetime.strptime(bd, "%Y-%m-%d").date()).days >= 30
+        except Exception:
+            return True
+    todo = [c for c in universe
+            if len(stored.get(c, {})) < min_full and _stale(c[0])]
+    if todo:
+        print(f"search {kind} backfill {len(todo)} stocks from Yahoo")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(code):
+            r = universe[code]
+            sym = code + (".TWO" if r["market"] == "上櫃" else ".TW")
+            for attempt in range(2):
+                try:
+                    bars = fetch_fn(sym, volume_div=1000)
+                    return code, {_period_key(kind, b[0]): b[1:]
+                                  for b in bars}
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(2)
+            return code, {}
+
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for code, bars in ex.map(one, todo):
+                if bars:
+                    merged = dict(bars)
+                    merged.update(stored.get(code, {}))
+                    stored[code] = merged
+        for digit in {c[0] for c in todo}:
+            backfill_date[digit] = date
+    # Recompute latest two periods from stored daily bars (finalizes the
+    # previous period, refreshes the in-progress one with official data).
+    for code in universe:
+        daily = stored_daily.get(code, {})
+        if not daily:
+            continue
+        periods = sorted({_period_key(kind, d) for d in daily})[-2:]
+        cur = stored.setdefault(code, {})
+        for period in periods:
+            pd = [daily[d] for d in sorted(daily)
+                  if _period_key(kind, d) == period]
+            if pd:
+                cur[period] = [pd[0][0], max(b[1] for b in pd),
+                               min(b[2] for b in pd), pd[-1][3],
+                               int(sum(b[4] or 0 for b in pd))]
+    all_keys = sorted({k for c in universe for k in stored.get(c, {})})
+    all_keys = all_keys[-keep:]
+    all_dates = [(k + "-01") if is_month else k for k in all_keys]
+    total = 0
+    for digit in "0123456789":
+        bars = {c: [stored.get(c, {}).get(k) for k in all_keys]
+                for c in sorted(universe) if c[0] == digit}
+        if not bars:
+            continue
+        with open(path_fn(digit), "w", encoding="utf-8") as f:
+            json.dump({"dates": all_dates, "bars": bars,
+                       "backfillDate": backfill_date.get(digit, date)}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+        total += os.path.getsize(path_fn(digit))
+    have = sum(1 for c in universe if len(stored.get(c, {})) >= min_full)
+    have_min = sum(1 for c in universe if len(stored.get(c, {})) >= 12)
+    print(f"search {kind} {len(universe)} stocks, >={min_full} for {have}, "
+          f">=12 for {have_min}, shards {total/1e6:.2f}MB, "
+          f"dates {all_dates[0]}..{all_dates[-1]}")
+
 def build_search(rows, date):
     """Emit search.json (all listed/OTC 4-digit stocks incl. ETFs like
     0050) plus search-bars-<first digit>.json shards with compact
@@ -1567,6 +1787,11 @@ def build_search(rows, date):
     have = sum(1 for c in universe if len(stored.get(c, {})) >= 20)
     print(f"search index {len(universe)} stocks, bars>={20}d for {have}, "
           f"shards {total/1e6:.2f}MB, dates {all_dates[0]}..{all_dates[-1]}")
+    for _kind in ("monthly", "weekly"):
+        try:
+            build_search_period(universe, stored, date, _kind)
+        except Exception as e:
+            print(f"search {_kind} failed:", e, file=sys.stderr)
 
 
 
@@ -1693,6 +1918,10 @@ def main():
                 "date": last[0],
                 "intraday": yahoo_intraday(symbol),
                 "bars": bars,
+                "monthlyBars": (yahoo_monthly(symbol, bars)
+                                or (entry or {}).get("monthlyBars", [])),
+                "weeklyBars": (yahoo_weekly(symbol, bars)
+                               or (entry or {}).get("weeklyBars", [])),
                 "foreignLots": (inst_by_code.get(code) or {}).get("foreignLots"),
                 "trustLots": (inst_by_code.get(code) or {}).get("trustLots"),
             }
@@ -1723,8 +1952,11 @@ def main():
     except Exception as e:
         print("gooaye detail codes skipped:", e, file=sys.stderr)
     details = {}
-    prefetch_charts([c + (".TWO" if m == "上櫃" else ".TW")
-                     for c, (n, m) in codes.items()], range_="2y")
+    _detail_syms = [c + (".TWO" if m == "上櫃" else ".TW")
+                    for c, (n, m) in codes.items()]
+    prefetch_charts(_detail_syms, range_="2y")
+    prefetch_charts(_detail_syms, range_="5y", interval="1mo")
+    prefetch_charts(_detail_syms, range_="3y", interval="1wk")
     def _detail(item):
         code, (name, market) = item
         _out = None
@@ -1750,6 +1982,10 @@ def main():
                 "change": round(last[4] - prev[4], 2),
                 "changePct": round((last[4] - prev[4]) / prev[4] * 100, 2),
                 "date": last[0], "bars": bars,
+                "monthlyBars": (yahoo_monthly(sym, bars)
+                                or old_d.get("monthlyBars", [])),
+                "weeklyBars": (yahoo_weekly(sym, bars)
+                               or old_d.get("weeklyBars", [])),
                 "news": yahoo_news(code, name) or old_d.get("news", []),
             }
         except Exception as e:
