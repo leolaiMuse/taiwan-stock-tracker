@@ -3347,5 +3347,137 @@
  ],
  "corrections": [
   "2026-12-04 台積電買超金額來源誤植 139,700 萬元（6,128 張、收盤 2,260 元，臺銀單家即約 118.2 億元），更正為 1,397,000 萬元（139.7 億元）。"
- ]
+ ],
+ "institutional": {
+  "2026-11-06": {
+   "foreignYi": -911.88,
+   "trustYi": 266.91,
+   "dealerYi": -494.76
+  },
+  "2026-11-09": {
+   "foreignYi": -900.56,
+   "trustYi": 313.12,
+   "dealerYi": -312.19
+  },
+  "2026-11-10": {
+   "foreignYi": -341.17,
+   "trustYi": 398.91,
+   "dealerYi": -175.36
+  },
+  "2026-11-11": {
+   "foreignYi": -7.66,
+   "trustYi": 185.85,
+   "dealerYi": 62.57
+  },
+  "2026-11-12": {
+   "foreignYi": -6.85,
+   "trustYi": 125.68,
+   "dealerYi": -65.41
+  },
+  "2026-11-13": {
+   "foreignYi": 288.37,
+   "trustYi": 95.39,
+   "dealerYi": 68.92
+  },
+  "2026-11-16": {
+   "foreignYi": -701.89,
+   "trustYi": -183.02,
+   "dealerYi": -259.03
+  },
+  "2026-11-17": {
+   "foreignYi": -380.94,
+   "trustYi": -38.21,
+   "dealerYi": -156.96
+  },
+  "2026-11-18": {
+   "foreignYi": -765.64,
+   "trustYi": 166.12,
+   "dealerYi": -42.01
+  },
+  "2026-11-19": {
+   "foreignYi": -243.12,
+   "trustYi": 43.9,
+   "dealerYi": -233.03
+  },
+  "2026-11-20": {
+   "foreignYi": -95.11,
+   "trustYi": -73.47,
+   "dealerYi": -340.83
+  },
+  "2026-11-23": {
+   "foreignYi": -289.48,
+   "trustYi": -41.55,
+   "dealerYi": -190.01
+  },
+  "2026-11-24": {
+   "foreignYi": -503.9,
+   "trustYi": 97.63,
+   "dealerYi": -810.25
+  },
+  "2026-11-25": {
+   "foreignYi": -1236.55,
+   "trustYi": 550.35,
+   "dealerYi": -128.33
+  },
+  "2026-11-27": {
+   "foreignYi": -296.28,
+   "trustYi": 85.21,
+   "dealerYi": -1.95
+  },
+  "2026-11-30": {
+   "foreignYi": 342.55,
+   "trustYi": 124.37,
+   "dealerYi": 69.93
+  },
+  "2026-12-01": {
+   "foreignYi": 17.61,
+   "trustYi": 245.84,
+   "dealerYi": 2.0
+  },
+  "2026-12-02": {
+   "foreignYi": -2.67,
+   "trustYi": 49.14,
+   "dealerYi": -56.95
+  },
+  "2026-12-03": {
+   "foreignYi": 343.77,
+   "trustYi": 92.32,
+   "dealerYi": 72.3
+  },
+  "2026-12-04": {
+   "foreignYi": -412.18,
+   "trustYi": 74.05,
+   "dealerYi": -49.21
+  },
+  "2026-12-07": {
+   "foreignYi": -107.07,
+   "trustYi": -67.25,
+   "dealerYi": -32.46
+  },
+  "2026-12-08": {
+   "foreignYi": -249.46,
+   "trustYi": -50.83,
+   "dealerYi": 18.16
+  },
+  "2026-12-09": {
+   "foreignYi": -357.31,
+   "trustYi": 21.49,
+   "dealerYi": -17.56
+  },
+  "2026-12-10": {
+   "foreignYi": -82.98,
+   "trustYi": 18.43,
+   "dealerYi": -4.59
+  },
+  "2026-12-11": {
+   "foreignYi": -501.88,
+   "trustYi": -97.16,
+   "dealerYi": -108.5
+  },
+  "2026-11-26": {
+   "foreignYi": -491.81,
+   "trustYi": 212.13,
+   "dealerYi": 128.65
+  }
+ }
 }

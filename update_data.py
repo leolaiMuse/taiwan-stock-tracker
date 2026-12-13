@@ -2140,6 +2140,74 @@ NSF_TIMELINE = [  # date, kind(official/media/branch), text
 ]
 
 
+def load_taiex_pct():
+    """{date: TAIEX daily change %} from compare.json (official TWSE
+    發行量加權股價指數 closes, built by build_compare earlier in the run).
+    A date gets a value only when both it and the previous trading date
+    in the series have closes, so a missing index day never produces a
+    multi-day change mislabelled as a daily one."""
+    try:
+        with open(COMPARE_PATH, encoding="utf-8") as f:
+            cmp_data = json.load(f)
+    except Exception as e:
+        print("nsf taiex pct unavailable:", e, file=sys.stderr)
+        return {}
+    dates = cmp_data.get("dates") or []
+    vals = cmp_data.get("taiex") or []
+    out = {}
+    for i in range(1, min(len(dates), len(vals))):
+        if vals[i] and vals[i - 1]:
+            out[dates[i]] = round((vals[i] / vals[i - 1] - 1) * 100, 2)
+    return out
+
+
+def fetch_bfi82u_day(iso):
+    """TWSE BFI82U （上市三大法人買賣金額） for one day -> net 億 dict.
+    外資 = 外資及陸資（不含外資自營商）+ 外資自營商；
+    自營 = 自行買賣 + 避險. Listed market only (no OTC)."""
+    d = fetch_json("https://www.twse.com.tw/fund/BFI82U"
+                   f"?response=json&dayDate={iso.replace('-', '')}&type=day")
+    net = {}
+    for r in d.get("data", []):
+        v = num(r[3])
+        if v is not None:
+            net[str(r[0]).strip()] = v / 1e8
+    if not net:
+        return None
+    foreign = (net.get("外資及陸資(不含外資自營商)", 0)
+               + net.get("外資自營商", 0))
+    dealer = net.get("自營商(自行買賣)", 0) + net.get("自營商(避險)", 0)
+    return {"foreignYi": round(foreign, 2),
+            "trustYi": round(net.get("投信", 0), 2),
+            "dealerYi": round(dealer, 2)}
+
+
+def load_institutional(seed, seed_path, dates):
+    """{date: {foreignYi, trustYi, dealerYi}} for seed dates, cached in
+    nsf-seed.json under "institutional"; only missing dates are fetched
+    from TWSE BFI82U and written back to the seed."""
+    cache = seed.setdefault("institutional", {})
+    changed = False
+    for iso in dates:
+        if iso not in cache:
+            try:
+                vals = fetch_bfi82u_day(iso)
+            except Exception as e:
+                print(f"nsf BFI82U {iso} failed:", e, file=sys.stderr)
+                vals = None
+            if vals:
+                cache[iso] = vals
+                changed = True
+            time.sleep(0.3)
+    if changed:
+        try:
+            with open(seed_path, "w", encoding="utf-8") as f:
+                json.dump(seed, f, ensure_ascii=False, indent=1)
+        except Exception as e:
+            print("nsf seed cache write failed:", e, file=sys.stderr)
+    return cache
+
+
 def build_nsf_estimate(details):
     """八大行庫日報前10名彙總推估 (reference only).
 
@@ -2157,6 +2225,9 @@ def build_nsf_estimate(details):
     except Exception as e:
         print("nsf seed missing:", e, file=sys.stderr)
         return None
+    taiex_pct = load_taiex_pct()
+    inst = load_institutional(seed, seed_path,
+                              [d["date"] for d in seed.get("days", [])])
     hold, daily = {}, []
     for day in seed.get("days", []):
         for code, name, lots, amt_wan in day.get("buys", []) + day.get("sells", []):
@@ -2171,6 +2242,11 @@ def build_nsf_estimate(details):
                   "amountYi": round(abs(amt_wan) / 10000, 3),
                   "price": (round(abs(amt_wan) * 10 / abs(lots), 2)
                             if lots else None),
+                  "taiexPct": taiex_pct.get(day["date"]),
+                  "foreignYi": (inst.get(day["date"]) or {}).get("foreignYi"),
+                  "trustYi": (inst.get(day["date"]) or {}).get("trustYi"),
+                  "dealerYi": (inst.get(day["date"]) or {}).get("dealerYi"),
+                  "bankYi": day.get("totalYi"),
                   "realizedYi": None, "uncoveredLots": 0}
             if lots > 0:
                 h["lots"] += lots
@@ -2207,6 +2283,10 @@ def build_nsf_estimate(details):
                     for i, r in enumerate(rows or [])]
 
         daily.append({"date": day["date"], "totalYi": day.get("totalYi"),
+                      "taiexPct": taiex_pct.get(day["date"]),
+                      "foreignYi": (inst.get(day["date"]) or {}).get("foreignYi"),
+                      "trustYi": (inst.get(day["date"]) or {}).get("trustYi"),
+                      "dealerYi": (inst.get(day["date"]) or {}).get("dealerYi"),
                       "topBuy": ({"code": b[0][0], "name": b[0][1],
                                   "amountYi": round(b[0][3] / 10000, 2)} if b[0] else None),
                       "topSell": ({"code": s[0][0], "name": s[0][1],
