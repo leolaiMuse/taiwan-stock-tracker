@@ -424,6 +424,25 @@ function viewWindow(total){
   return {start,count};
 }
 function resetView(){viewStart=null;viewCount=null;viewHover=null;}
+function unfilledGaps(barsAll){
+  // Only gaps not yet filled by any later bar (full history of this period).
+  // Gap-up: low>prev high, filled when a later low<=prev high (gap bottom).
+  // Gap-down: high<prev low, filled when a later high>=prev low (gap top).
+  const out=new Map();
+  for(let i=1;i<barsAll.length;i++){
+    const pb=barsAll[i-1],b=barsAll[i];
+    if(b[3]>pb[2]){
+      let filled=false;
+      for(let j=i+1;j<barsAll.length;j++)if(barsAll[j][3]<=pb[2]){filled=true;break;}
+      if(!filled)out.set(i,[1,pb[2],b[3]]);
+    }else if(b[2]<pb[3]){
+      let filled=false;
+      for(let j=i+1;j<barsAll.length;j++)if(barsAll[j][2]>=pb[3]){filled=true;break;}
+      if(!filled)out.set(i,[-1,b[2],pb[3]]);
+    }
+  }
+  return out;
+}
 function drawChartBase(barsAll,hover){
   barsAll=chartBars(barsAll);
   const win=viewWindow(barsAll.length);
@@ -492,23 +511,24 @@ function drawChartBase(barsAll,hover){
     ctx.fillStyle=m[2];ctx.beginPath();ctx.arc(x,28,15,0,7);ctx.fill();
     ctx.fillStyle="#171321";ctx.fillText(m[3],x,35);
   });
-  const gaps=[];
-  if(indShow.gap&&base>0&&bars.length){
-    if(bars[0][3]>barsAll[base-1][2])gaps.push([0,1,barsAll[base-1][2],bars[0][3]]);
-    else if(bars[0][2]<barsAll[base-1][3])gaps.push([0,-1,bars[0][2],barsAll[base-1][3]]);
-  }
-  if(indShow.gap)for(let i=1;i<bars.length;i++){
-    if(bars[i][3]>bars[i-1][2])gaps.push([i,1,bars[i-1][2],bars[i][3]]);
-    else if(bars[i][2]<bars[i-1][3])gaps.push([i,-1,bars[i][2],bars[i-1][3]]);
-  }
-  ctx.font="bold 22px sans-serif";
+  const gapMap=indShow.gap?unfilledGaps(barsAll):new Map();
+  const gaps=[...gapMap.entries()]
+    .filter(([gi])=>gi>=base&&gi<base+bars.length)
+    .map(([gi,g])=>[gi-base,...g]);
+  ctx.font="bold 21px sans-serif";
   gaps.forEach(([i,dir])=>{
-    ctx.fillStyle=dir>0?"#ff4d4f":"#20c997";
-    ctx.fillText(dir>0?"▲":"▼",X(i),72);
+    const label=(dir>0?"▲":"▼")+"缺口";
+    const w=ctx.measureText(label).width+22,h=34;
+    const x=Math.max(padL+w/2,Math.min(X(i),W-padR-w/2)),y=46;
+    ctx.fillStyle=dir>0?"#d92d20":"#0a8a5f";
+    ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(x-w/2,y,w,h,17);else ctx.rect(x-w/2,y,w,h);
+    ctx.fill();
+    ctx.fillStyle="#fff";ctx.textAlign="center";
+    ctx.fillText(label,x,y+24);
   });
   ctx.textAlign="left";ctx.fillStyle="#9ea3af";ctx.font="20px sans-serif";
   if(evs.some(ev=>evIdx(ev)>=0))ctx.fillText("事件",padL,34);
-  if(gaps.length)ctx.fillText("缺口",padL,72);
   const ih=bars.reduce((a,b,i)=>b[2]>bars[a][2]?i:a,0);
   const il=bars.reduce((a,b,i)=>b[3]<bars[a][3]?i:a,0);
   ctx.font="bold 27px sans-serif";
@@ -554,9 +574,12 @@ function drawChartBase(barsAll,hover){
       const srcIdx=(b.srcIdx!=null?b.srcIdx:base+hover);
       const cv2=k=>cost[k]?cost[k][srcIdx]:null;
       const dayEv=evs.filter(ev=>ev.date>=(b.from||b[0])&&ev.date<=(b.to||b[0]));
-      const pb=hover>0?bars[hover-1]:(base>0?barsAll[base-1]:null);
-      const gap=indShow.gap&&pb?(b[3]>pb[2]?[1,pb[2],b[3]]
-        :b[2]<pb[3]?[-1,pb[3],b[2]]:null):null;
+      const gap=indShow.gap?gapMap.get(base+hover)||null:null;
+      const gapDist=gap?(()=>{const lo=Math.min(gap[1],gap[2]),hi2=Math.max(gap[1],gap[2]);
+        const cur=barsAll[barsAll.length-1][4];
+        if(cur>=lo&&cur<=hi2)return "距現價 0%（現價在缺口內）";
+        const pct=gap[0]>0?(cur-hi2)/cur*100:(lo-cur)/cur*100;
+        return `距現價 ${fmt(Math.abs(pct))}%`;})():"";
       el.innerHTML=`<b>${chartPeriod==="month"?b[0].slice(0,7).replace("-","/"):b[0].replace(/-/g,"/")}${chartPeriod==="week"?" 週":chartPeriod==="month"?" 月":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
       +(indShow.ma5?`<span style="color:#4da3ff">MA5 ${m5?fmt(m5):"—"}</span>`:"")
       +(indShow.ma20?`<span style="color:#ffc107">MA20 ${m20?fmt(m20):"—"}</span>`:"")
@@ -566,7 +589,7 @@ function drawChartBase(barsAll,hover){
       +(cv2("foreign")?`<span style="color:#a78bfa">外資成本 ${fmt(cv2("foreign"))}</span>`:"")
       +(cv2("trust")?`<span style="color:#34d399">投信成本 ${fmt(cv2("trust"))}</span>`:"")
       +(cv2("margin")?`<span style="color:#f472b6">融資成本 ${fmt(cv2("margin"))}</span>`:"")
-      +(gap?`<span class="tag ${gap[0]>0?"bull":"bear"}">跳空${gap[0]>0?"向上":"向下"}缺口 ${fmt(Math.min(gap[1],gap[2]))}–${fmt(Math.max(gap[1],gap[2]))}</span>`:"")
+      +(gap?`<span class="tag ${gap[0]>0?"bull":"bear"}">跳空${gap[0]>0?"向上":"向下"}缺口未回補 ${fmt(Math.min(gap[1],gap[2]))}–${fmt(Math.max(gap[1],gap[2]))}・${gapDist}</span>`:"")
       +dayEv.map(ev=>`<span class="tag" style="border-color:${EV_META[ev.type][2]};color:${EV_META[ev.type][2]}">${esc(ev.label)}</span>`).join("");
     }
   }
