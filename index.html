@@ -1163,7 +1163,7 @@ function renderNsf(){
   const yiTd=v=>`<td class="${cls(v)}">${v==null?"—":(v>0?"+":"")+fmt(v,1)}</td>`;
   const dayTop=(title,rows)=>`<div><b>${title}</b><table style="min-width:0;margin-top:6px"><tr><th>名次</th><th>股票</th><th>張數</th><th>金額（億）</th></tr>${(rows||[]).map((r,i)=>`<tr><td>${r.rank||i+1}</td><td>${esc(r.name)} <span class="code">${esc(r.code)}</span></td><td class="${cls(r.lots)}">${r.lots>0?"+":""}${fmt(r.lots,0)}</td><td class="${cls(r.amountYi)}">${r.amountYi>0?"+":""}${fmt(r.amountYi,2)}</td></tr>`).join("")||`<tr><td colspan="4">無資料</td></tr>`}</table></div>`;
   const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>八大行庫推估持股（僅供參考）</h2>
-    <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。</div>
+    <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。每日更新時與玩股網八大官股排行交叉比對（玩股網以張數排名、本頁以金額排名）。</div>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0">
       <span class="tag st-men">推估成本 ${fmt(est.costYi,1)} 億</span>
       <span class="tag st-men">前30檔市值 ${fmt(est.marketYi,1)} 億</span>
