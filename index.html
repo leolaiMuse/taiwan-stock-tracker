@@ -111,12 +111,35 @@ const TABS=[["ai","AI自動追蹤強勢股"],["rebound","破底反彈候選"],["
 ["limit","漲停/跌停"],["contribution","指數貢獻"],["inst","法人買賣超"],["margin","融資增減"]];
 let DATA=null, tab="ai", detailCode=null, rangeMonths=3;
 let curBars=null, curDetail=null;
-const IND_DEFAULT={ma5:1,ma20:1,ma60:1,ma240:0,bollinger:1,resZone:1,supZone:1,gap:0,weekly:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
+const IND_DEFAULT={ma5:1,ma20:1,ma60:1,ma240:0,bollinger:1,resZone:1,supZone:1,gap:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
 let indShow={...IND_DEFAULT};
-try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV5")||localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));}catch(e){}
+let chartPeriod="day"; // day | week | month
+try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV5")||localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));
+  const savedPeriod=localStorage.getItem("chartPeriodV1");
+  if(["day","week","month"].includes(savedPeriod))chartPeriod=savedPeriod;
+  else if(indShow.weekly)chartPeriod="week"; // migrate old weekly checkbox
+}catch(e){}
+delete indShow.weekly;
+const PERIOD_LABEL={day:"日K線",week:"週K線",month:"月K線"};
+function periodNote(){return chartPeriod==="month"?"月K區間：1個月顯示近6根、3個月近12根、6個月/1年顯示全部（歷史約16根）。":"";}
+function setPeriod(p){
+  if(!["day","week","month"].includes(p)||p===chartPeriod)return;
+  chartPeriod=p;
+  try{localStorage.setItem("chartPeriodV1",p);}catch(e){}
+  const t=document.querySelector("#kTitle");if(t)t.textContent=PERIOD_LABEL[p];
+  document.querySelectorAll("[data-period]").forEach(b=>b.classList.toggle("on",b.dataset.period===p));
+  const note=document.querySelector("#periodNote");if(note)note.textContent=periodNote();
+  resetView();redrawChart();
+}
+function periodRangeHtml(){
+  const per=[["day","日K"],["week","週K"],["month","月K"]]
+    .map(([p,t])=>`<button data-period="${p}" class="${chartPeriod===p?"on":""}" onclick="setPeriod('${p}')">${t}</button>`).join("");
+  const rng=[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]]
+    .map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("");
+  return `<span class="range" style="flex:none">${per}</span><span class="range" style="flex:none">${rng}</span>`;
+}
 function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV5",JSON.stringify(indShow));}catch(e){}
-  const t=document.querySelector("#kTitle");if(t)t.textContent=indShow.weekly?"週K線":"日K線";
-  if(curBars){if(k==="weekly")resetView();redrawChart();}}
+  if(curBars)redrawChart();}
 const EV_META={revenue:["evRevenue","月營收公告","#f59e0b","營"],quarter:["evQuarter","季財報公告","#fb923c","財"],exdiv:["evExdiv","除權息","#f87171","息"],conf:["evConf","法說會","#4ade80","法"],disposition:["evDisposition","處置區間","#facc15","處"]};
 const $=s=>document.querySelector(s);
 const fmt=(v,d=2)=>v==null?"—":Number(v).toLocaleString("zh-TW",{minimumFractionDigits:0,maximumFractionDigits:d});
@@ -296,9 +319,26 @@ function aggWeekly(barsAll){
   });
   return out;
 }
-function chartBars(barsAll){return indShow.weekly?aggWeekly(barsAll):barsAll;}
-function rangeN(){return indShow.weekly?(rangeMonths===1?5:rangeMonths===3?14:rangeMonths===6?26:52)
-  :(rangeMonths===1?22:rangeMonths===3?63:rangeMonths===6?126:240);}
+function aggMonthly(barsAll){
+  const out=[];let cur=null,key=null;
+  barsAll.forEach((b,i)=>{
+    const k=b[0].slice(0,7); // calendar month YYYY-MM
+    if(k!==key){key=k;cur=[b[0],b[1],b[2],b[3],b[4],b[5]||0];
+      cur.srcIdx=i;cur.from=b[0];out.push(cur);}
+    else{cur[0]=b[0];cur[2]=Math.max(cur[2],b[2]);cur[3]=Math.min(cur[3],b[3]);
+      cur[4]=b[4];cur[5]+=(b[5]||0);cur.srcIdx=i;}
+    cur.to=b[0];
+  });
+  return out;
+}
+function chartBars(barsAll){return chartPeriod==="week"?aggWeekly(barsAll)
+  :chartPeriod==="month"?aggMonthly(barsAll):barsAll;}
+function rangeN(){
+  if(chartPeriod==="week")return rangeMonths===1?5:rangeMonths===3?14:rangeMonths===6?26:52;
+  if(chartPeriod==="month")return rangeMonths===1?6:rangeMonths===3?12:36; // capped by ~15 months history
+  return rangeMonths===1?22:rangeMonths===3?63:rangeMonths===6?126:240;
+}
+function yearLineN(){return chartPeriod==="week"?52:chartPeriod==="month"?12:240;}
 // Visible-window state for pan/zoom, in chartBars() index space.
 // start=null means "default window" (last rangeN bars).
 let viewStart=null,viewCount=null,viewHover=null;
@@ -361,7 +401,7 @@ function drawChartBase(barsAll,hover){
   };
   if(indShow.bollinger)[0,1,2].forEach(j=>
     plot(bars.map((b,i)=>boll[base+i]?boll[base+i][j]:null),"#22d3ee",2,j===1?[2,6]:[7,6]));
-  [[5,"ma5","#4da3ff"],[20,"ma20","#ffc107"],[60,"ma60","#e879f9"],[240,"ma240","#a3e635"]].forEach(([n2,k,c])=>{
+  [[5,"ma5","#4da3ff"],[20,"ma20","#ffc107"],[60,"ma60","#e879f9"],[yearLineN(),"ma240","#a3e635"]].forEach(([n2,k,c])=>{
     if(indShow[k])plot(bars.map((b,i)=>ma(n2,base+i)),c,3);});
   // marker strips ABOVE price area (never overlay candles):
   // events on the upper row, gap markers on the lower row.
@@ -439,11 +479,11 @@ function drawChartBase(barsAll,hover){
       const pb=hover>0?bars[hover-1]:(base>0?barsAll[base-1]:null);
       const gap=indShow.gap&&pb?(b[3]>pb[2]?[1,pb[2],b[3]]
         :b[2]<pb[3]?[-1,pb[3],b[2]]:null):null;
-      el.innerHTML=`<b>${b[0].replace(/-/g,"/")}${indShow.weekly?" 週":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
+      el.innerHTML=`<b>${b[0].replace(/-/g,"/")}${chartPeriod==="week"?" 週":chartPeriod==="month"?" 月":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
       +(indShow.ma5?`<span style="color:#4da3ff">MA5 ${m5?fmt(m5):"—"}</span>`:"")
       +(indShow.ma20?`<span style="color:#ffc107">MA20 ${m20?fmt(m20):"—"}</span>`:"")
       +(indShow.ma60?`<span style="color:#e879f9">MA60 ${ma(60,base+hover)?fmt(ma(60,base+hover)):"—"}</span>`:"")
-      +(indShow.ma240?`<span style="color:#a3e635">年線 ${ma(240,base+hover)?fmt(ma(240,base+hover)):"—"}</span>`:"")
+      +(indShow.ma240?`<span style="color:#a3e635">年線 ${ma(yearLineN(),base+hover)?fmt(ma(yearLineN(),base+hover)):"—"}</span>`:"")
       +(cv2("main")?`<span style="color:#f87171">主力成本 ${fmt(cv2("main"))}</span>`:"")
       +(cv2("foreign")?`<span style="color:#a78bfa">外資成本 ${fmt(cv2("foreign"))}</span>`:"")
       +(cv2("trust")?`<span style="color:#34d399">投信成本 ${fmt(cv2("trust"))}</span>`:"")
@@ -473,7 +513,7 @@ function drawChart(barsAll){
   };
   const clampView=()=>{
     const total=chartBars(barsAll).length;
-    viewCount=Math.max(Math.min(10,total),Math.min(viewCount,total));
+    viewCount=Math.max(Math.min(5,total),Math.min(viewCount,total));
     viewStart=Math.max(0,Math.min(viewStart,total-viewCount));
   };
   const zoomAt=(clientX,factor)=>{
@@ -600,14 +640,14 @@ function openDetail(code){
      <span class="price ${cls(d.changePct)}">${fmt(d.price)}</span></div>
      <div class="row"><span class="small">${esc(d.market||"")}・${esc(d.date||"")} 收盤</span>
      <span class="${cls(d.changePct)}">${arrow(d.changePct)} ${d.change>0?"+":""}${fmt(d.change)} (${d.changePct>0?"+":""}${fmt(d.changePct)}%)</span></div>
-     <div class="row" style="margin-top:14px"><b id="kTitle">${indShow.weekly?"週K線":"日K線"}</b></div>
+     <div class="row" style="margin-top:14px"><b id="kTitle">${PERIOD_LABEL[chartPeriod]}</b></div>
      <div class="small">開${fmt(d.open)} 高${fmt(d.high)} 低${fmt(d.low)} 收${fmt(d.price)}
       　<span style="color:var(--blue)">5MA ${fmt(m5)}</span>　<span style="color:var(--yel)">20MA ${fmt(m20)}</span></div>
      <details class="indset" open>
        <summary>指標設定（打勾顯示${d.searchOnly?"":"；主力／外資／投信／融資成本顯示於圖上方資訊列"}）</summary>
        <div class="indgrid">
          <h4>MA：移動平均線</h4>
-         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
+         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${c}"></i>${t}</label>`).join("")}
          ${d.searchOnly||code==="大盤"?"":`<h4>事件標記（標在K線圖上方，不擋K線）</h4>`+
          [["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
@@ -615,8 +655,9 @@ function openDetail(code){
        </div>
        <div class="small" style="margin-top:8px">${code==="大盤"?"指數無法人成本/事件資料，K線與技術指標照常顯示。設定會記在這台裝置。":d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
      </details>
-     <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
-       <span class="range" style="flex:none">${[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]].map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("")}</span></div>
+     <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
+       ${periodRangeHtml()}</div>
+     <div class="small" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      ${(()=>{const fut=(d.events||[]).filter(ev=>ev.date>(bars[bars.length-1]||[])[0]);
@@ -736,20 +777,21 @@ function openUsDetail(c){
      <div class="row"><span class="small">美股・${esc(c.currency||"USD")}・${esc(c.asOfDate||last[0])} 收盤</span>
      <span class="${cls(c.changePercent)}">${arrow(c.changePercent)} ${c.change>0?"+":""}${fmt(c.change)} (${c.changePercent>0?"+":""}${fmt(c.changePercent)}%)</span></div>
      <div class="tags">${stanceTag(c.latestStance)}${c.isThisWeek?`<span class="tag">本週新提到</span>`:""}</div>
-     <div class="row" style="margin-top:14px"><b id="kTitle">${indShow.weekly?"週K線":"日K線"}</b></div>
+     <div class="row" style="margin-top:14px"><b id="kTitle">${PERIOD_LABEL[chartPeriod]}</b></div>
      <div class="small">開${fmt(last[1])} 高${fmt(last[2])} 低${fmt(last[3])} 收${fmt(last[4])}
       　<span style="color:var(--blue)">5MA ${fmt(m5)}</span>　<span style="color:var(--yel)">20MA ${fmt(m20)}</span></div>
      <details class="indset" open>
        <summary>指標設定（打勾顯示）</summary>
        <div class="indgrid">
          <h4>MA：移動平均線</h4>
-         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
+         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"]]
            .map(([k,t,col])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${col}"></i>${t}</label>`).join("")}
        </div>
        <div class="small" style="margin-top:8px">美股無法人／融資成本與台股事件標記，設定會記在這台裝置。</div>
      </details>
-     <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
-       <span class="range" style="flex:none">${[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]].map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("")}</span></div>
+     <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
+       ${periodRangeHtml()}</div>
+     <div class="small" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
