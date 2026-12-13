@@ -19,6 +19,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(HERE, "data.json")
@@ -34,6 +35,7 @@ UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 
 INST_MAP = {}
 _CHART_CACHE = {}
+_MINUTE_CACHE = {}
 MARGIN_MAP = {}
 TWSE_MARKET_RAW = {}  # date_compact -> {taiex, amountYi} from MI_INDEX
 TWSE_MARGIN_AMT = {}  # date_compact -> 融資金額增減（億） from MI_MARGN summary
@@ -676,6 +678,68 @@ def yahoo_weekly(symbol, daily=None, volume_div=1):
     return merge_current_week(bars, daily)
 
 
+def yahoo_minute(symbol):
+    """Latest-session 1-minute bars from Yahoo (not live: the static
+    site refreshes after hours, so this is the most recent session).
+
+    Returns {"date": exchange-local session date, "updatedAt": fetch
+    time (Taipei), "bars": [["HH:MM", o, h, l, c, volume], ...]}.
+    The frontend aggregates 1m -> 5/15/60m. Volume stays in shares to
+    match the daily-bar convention used by the detail page.
+    """
+    if symbol in _MINUTE_CACHE:
+        return _MINUTE_CACHE[symbol]
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           + urllib.parse.quote(symbol) + "?range=5d&interval=1m")
+    d = fetch_json(url)
+    result = (d.get("chart", {}).get("result") or [None])[0]
+    if not result:
+        return None
+    meta = result.get("meta", {})
+    try:
+        tz = ZoneInfo(meta.get("exchangeTimezoneName") or "Asia/Taipei")
+    except Exception:
+        tz = TPE
+    ts = result.get("timestamp") or []
+    q = (result.get("indicators", {}).get("quote") or [{}])[0]
+    by_date = {}
+    for i, t in enumerate(ts):
+        o, h, l, c = (q.get(k, [None] * len(ts))[i]
+                      for k in ("open", "high", "low", "close"))
+        v = q.get("volume", [None] * len(ts))[i]
+        if None in (o, h, l, c):
+            continue
+        dt = datetime.fromtimestamp(t, tz)
+        by_date.setdefault(dt.strftime("%Y-%m-%d"), []).append(
+            [dt.strftime("%H:%M"), round(o, 2), round(h, 2),
+             round(l, 2), round(c, 2), int(v or 0)])
+    if not by_date:
+        return None
+    # Latest session with a meaningful number of bars (skip stray
+    # partial sessions Yahoo occasionally appends).
+    date = max(by_date)
+    if len(by_date[date]) < 30 and len(by_date) > 1:
+        date = sorted(by_date)[-2]
+    out = {"date": date,
+           "updatedAt": datetime.now(TPE).isoformat(timespec="seconds"),
+           "bars": by_date[date]}
+    _MINUTE_CACHE[symbol] = out
+    return out
+
+
+def prefetch_minutes(symbols):
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [s for s in dict.fromkeys(symbols) if s not in _MINUTE_CACHE]
+    def one(sym):
+        try:
+            yahoo_minute(sym)
+        except Exception:
+            pass
+    if todo:
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            list(ex.map(one, todo))
+
+
 def prefetch_charts(symbols, range_="3mo", interval="1d"):
     from concurrent.futures import ThreadPoolExecutor
     todo = [s for s in dict.fromkeys(symbols)
@@ -1022,6 +1086,12 @@ def refresh_gooaye():
                         card["weeklyBars"] = wb
                 except Exception:
                     pass  # keep previous weeklyBars
+                try:
+                    mbars = yahoo_minute(cand)
+                    if mbars and len(mbars.get("bars") or []) >= 30:
+                        card["minuteBars"] = mbars
+                except Exception:
+                    pass  # keep previous minuteBars
             last, prev = bars[-1], bars[-2]
             card["price"] = last[4]
             card["change"] = round(last[4] - prev[4], 2)
@@ -1902,6 +1972,7 @@ def main():
     for side in ("left", "right"):
         for r in sec.get(side, []):
             inst_by_code[r["code"]] = r
+    prefetch_minutes([s for s, _n, _c, _k in WATCHLIST])
     for symbol, name, code, kind in WATCHLIST:
         entry = next((w for w in data["watchlist"]
                       if w.get("symbol") == symbol), None)
@@ -1922,6 +1993,8 @@ def main():
                                 or (entry or {}).get("monthlyBars", [])),
                 "weeklyBars": (yahoo_weekly(symbol, bars)
                                or (entry or {}).get("weeklyBars", [])),
+                "minuteBars": (yahoo_minute(symbol)
+                               or (entry or {}).get("minuteBars")),
                 "foreignLots": (inst_by_code.get(code) or {}).get("foreignLots"),
                 "trustLots": (inst_by_code.get(code) or {}).get("trustLots"),
             }
@@ -1957,6 +2030,7 @@ def main():
     prefetch_charts(_detail_syms, range_="2y")
     prefetch_charts(_detail_syms, range_="5y", interval="1mo")
     prefetch_charts(_detail_syms, range_="3y", interval="1wk")
+    prefetch_minutes(_detail_syms)
     def _detail(item):
         code, (name, market) = item
         _out = None
@@ -1986,6 +2060,8 @@ def main():
                                 or old_d.get("monthlyBars", [])),
                 "weeklyBars": (yahoo_weekly(sym, bars)
                                or old_d.get("weeklyBars", [])),
+                "minuteBars": (yahoo_minute(sym)
+                               or old_d.get("minuteBars")),
                 "news": yahoo_news(code, name) or old_d.get("news", []),
             }
         except Exception as e:

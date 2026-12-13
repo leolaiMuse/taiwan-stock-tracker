@@ -38,6 +38,8 @@ tr.click{cursor:pointer}tr.click:hover{background:#262833}
 .back{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:15px}
 .range button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 14px;cursor:pointer;margin-left:6px}
 .range button.on{background:#2563eb;border-color:#2563eb;color:#fff}
+.range select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;margin-left:6px;font-size:15px}
+.range select.on{background:#2563eb;border-color:#2563eb;color:#fff}
 .matoggles{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}.matoggle{border:1px solid #4a4e5e;background:#23252f;color:#f0f2f5;border-radius:999px;padding:4px 14px;cursor:pointer;font-size:14px}.matoggle.off{opacity:.35;text-decoration:line-through}.matoggle i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:7px;border-radius:2px}
 .indset{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;background:var(--panel2)}
 .indset summary{cursor:pointer;font-weight:700;font-size:15px}
@@ -116,38 +118,55 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
 const TABS=[["ai","AI自動追蹤強勢股"],["rebound","破底反彈候選"],["pullback","高檔回檔警戒"],["volume","成交量/成交額"],
 ["limit","漲停/跌停"],["contribution","指數貢獻"],["inst","法人買賣超"],["margin","融資增減"]];
 let DATA=null, tab="ai", detailCode=null, rangeMonths=3;
-let curBars=null, curDetail=null, curMonthly=null, curWeekly=null;
+let curBars=null, curDetail=null, curMonthly=null, curWeekly=null, curMinute=null;
 const IND_DEFAULT={ma5:1,ma20:1,ma60:1,ma240:0,bollinger:1,resZone:1,supZone:1,gap:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
 let indShow={...IND_DEFAULT};
-let chartPeriod="day"; // day | week | month
+let chartPeriod="day"; // day | week | month | min1 | min5 | min15 | min60
 try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV5")||localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));
   const savedPeriod=localStorage.getItem("chartPeriodV1");
-  if(["day","week","month"].includes(savedPeriod))chartPeriod=savedPeriod;
+  if(["day","week","month","min1","min5","min15","min60"].includes(savedPeriod))chartPeriod=savedPeriod;
   else if(indShow.weekly)chartPeriod="week"; // migrate old weekly checkbox
 }catch(e){}
 delete indShow.weekly;
-const PERIOD_LABEL={day:"日K線",week:"週K線",month:"月K線"};
+const PERIOD_LABEL={day:"日K線",week:"週K線",month:"月K線",min1:"1分K線",min5:"5分K線",min15:"15分K線",min60:"60分K線"};
+const isMinute=()=>chartPeriod.startsWith("min");
+const minuteN=()=>+chartPeriod.slice(3);
 function periodNote(){
+  if(isMinute()){
+    if(!curMinute||!(curMinute.bars||[]).length)
+      return "分K僅排行/股癌追蹤股提供（搜尋股無分K資料），請切回日K/週K/月K。";
+    const upd=curMinute.updatedAt?String(curMinute.updatedAt).slice(0,16).replace("T"," "):"";
+    return `${curMinute.date} ${minuteN()}分K・非即時，盤後更新${upd?"（資料更新時間 "+upd+"）":""}；分K僅顯示MA5/20/60與成交量，年線/季線/布林/壓力支撐/缺口/事件不適用。`;
+  }
   if(chartPeriod==="month")return "月K約5年（60根）：1個月顯示近12根、3個月近24根、6個月近36根、1年全部60根，可拖曳/縮放看更早。";
   if(chartPeriod==="week")return "週K約3年（156根）：1個月顯示近13週、3個月近26週、6個月近52週、1年全部156週，可拖曳/縮放看更早。";
   return "";
 }
 function setPeriod(p){
-  if(!["day","week","month"].includes(p)||p===chartPeriod)return;
+  if(!["day","week","month","min1","min5","min15","min60"].includes(p)||p===chartPeriod)return;
   chartPeriod=p;
   try{localStorage.setItem("chartPeriodV1",p);}catch(e){}
   const t=document.querySelector("#kTitle");if(t)t.textContent=PERIOD_LABEL[p];
   document.querySelectorAll("[data-period]").forEach(b=>b.classList.toggle("on",b.dataset.period===p));
+  const sel=document.querySelector("#minuteSel");
+  if(sel){sel.value=isMinute()?p:"";sel.classList.toggle("on",isMinute());}
+  const rw=document.querySelector("#rangeWrap");
+  if(rw)rw.style.display=isMinute()?"none":"";
   const note=document.querySelector("#periodNote");if(note)note.textContent=periodNote();
   resetView();redrawChart();
   if(p==="month"||p==="week")ensurePeriodBars(p);
 }
 function periodRangeHtml(){
+  const minuteSel=`<select id="minuteSel" class="${isMinute()?"on":""}" aria-label="分K" onchange="if(this.value)setPeriod(this.value)">
+    <option value="" ${isMinute()?"":"selected"}>分K</option>
+    ${[[1,"1分K"],[5,"5分K"],[15,"15分K"],[60,"60分K"]]
+      .map(([n,t])=>`<option value="min${n}" ${chartPeriod==="min"+n?"selected":""}>${t}</option>`).join("")}
+  </select>`;
   const per=[["day","日K"],["week","週K"],["month","月K"]]
     .map(([p,t])=>`<button data-period="${p}" class="${chartPeriod===p?"on":""}" onclick="setPeriod('${p}')">${t}</button>`).join("");
   const rng=[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]]
     .map(([m,t])=>`<button data-range="${m}" class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("");
-  return `<span class="range" style="flex:none">${per}</span><span class="range" style="flex:none">${rng}</span>`;
+  return `<span class="range" style="flex:none">${minuteSel}${per}</span><span class="range" id="rangeWrap" style="flex:none${isMinute()?";display:none":""}">${rng}</span>`;
 }
 function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV5",JSON.stringify(indShow));}catch(e){}
   if(curBars)redrawChart();}
@@ -374,7 +393,26 @@ function normalizeWeekly(weekly,daily){
     return out;
   });
 }
+function aggMinute(){
+  // Aggregate stored 1m bars of the latest session into 1/5/15/60m.
+  if(!curMinute||!(curMinute.bars||[]).length)return [];
+  const n=minuteN(),out=[];let cur=null,key=null;
+  const first=+curMinute.bars[0][0].slice(0,2)*60+ +curMinute.bars[0][0].slice(3,5);
+  curMinute.bars.forEach(b=>{
+    const mins=+b[0].slice(0,2)*60+ +b[0].slice(3,5);
+    const k=Math.floor((mins-first)/n); // anchor buckets at session open
+    if(k!==key){key=k;
+      const start=first+k*n,hh=String(Math.floor(start/60)).padStart(2,"0"),
+        mm=String(start%60).padStart(2,"0");
+      cur=[curMinute.date+" "+hh+":"+mm,b[1],b[2],b[3],b[4],b[5]||0];
+      cur.srcIdx=-1;out.push(cur);}
+    else{cur[2]=Math.max(cur[2],b[2]);cur[3]=Math.min(cur[3],b[3]);
+      cur[4]=b[4];cur[5]+=(b[5]||0);}
+  });
+  return out;
+}
 function chartBars(barsAll){
+  if(isMinute())return aggMinute();
   if(chartPeriod==="week"){
     if(curWeekly&&curWeekly.length>=26)
       return normalizeWeekly(curWeekly,barsAll);
@@ -415,6 +453,7 @@ async function ensurePeriodBars(period){
   }catch(e){/* keep aggregated fallback */}
 }
 function rangeN(){
+  if(isMinute())return 10000; // whole latest session, clamped to bars
   if(chartPeriod==="week")return rangeMonths===1?13:rangeMonths===3?26:rangeMonths===6?52:156;
   if(chartPeriod==="month")return rangeMonths===1?12:rangeMonths===3?24:rangeMonths===6?36:60;
   return rangeMonths===1?22:rangeMonths===3?63:rangeMonths===6?126:240;
@@ -451,6 +490,20 @@ function unfilledGaps(barsAll){
 }
 function drawChartBase(barsAll,hover){
   barsAll=chartBars(barsAll);
+  if(!barsAll.length){
+    const cv0=$("#kchart");if(cv0){const c0=cv0.getContext("2d");
+      cv0.width=cv0.clientWidth*2;cv0.height=760;
+      c0.clearRect(0,0,cv0.width,cv0.height);
+      c0.fillStyle="#9ea3af";c0.font="30px sans-serif";c0.textAlign="center";
+      c0.fillText(isMinute()?"分K僅排行/股癌追蹤股提供，此檔無分K資料":"尚無K線資料",
+        cv0.width/2,380);c0.textAlign="left";}
+    const el0=document.querySelector("#kInfo");
+    if(el0)el0.innerHTML=isMinute()
+      ?"<span>分K僅排行/股癌追蹤股提供（搜尋股無分K資料），請切回日K/週K/月K。</span>"
+      :"<span>尚無K線資料</span>";
+    return;
+  }
+  const minute=isMinute();
   const win=viewWindow(barsAll.length);
   if(viewCount==null){viewCount=win.count;viewStart=win.start;} // range/period default: mapped count anchored at latest bar
   const bars=barsAll.slice(win.start,win.start+win.count),base=win.start;
@@ -462,11 +515,14 @@ function drawChartBase(barsAll,hover){
   const W=cv.width=cv.clientWidth*2,H=cv.height=760;
   const padR=150,padL=20,padT=96,chartH=424,volY=padT+chartH+30,volH=90;
   const price=bars[bars.length-1][4];
-  const [res,sup]=zones(bars,price);
-  let hi=Math.max(...bars.map(b=>b[2]),res[1]),lo=Math.min(...bars.map(b=>b[3]),sup[0]);
+  const [res,sup]=minute?[[price,price],[price,price]]:zones(bars,price);
+  let hi=minute?Math.max(...bars.map(b=>b[2]))
+    :Math.max(...bars.map(b=>b[2]),res[1]);
+  let lo=minute?Math.min(...bars.map(b=>b[3]))
+    :Math.min(...bars.map(b=>b[3]),sup[0]);
   const cost=(curDetail&&curDetail.cost)||{};
   const extraVals=[];
-  if(indShow.bollinger)bars.forEach((b,i)=>{const bb=boll[base+i];if(bb)extraVals.push(bb[0],bb[2]);});
+  if(!minute&&indShow.bollinger)bars.forEach((b,i)=>{const bb=boll[base+i];if(bb)extraVals.push(bb[0],bb[2]);});
   extraVals.forEach(v=>{if(v>hi&&v<hi*1.25)hi=v;if(v<lo&&v>lo*0.75)lo=v;});
   const pad=(hi-lo)*0.07;hi+=pad*1.6;lo-=pad;
   const X=i=>padL+(i+0.5)/bars.length*(W-padL-padR);
@@ -476,7 +532,7 @@ function drawChartBase(barsAll,hover){
     ctx.strokeStyle="#2c2e38";ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
     ctx.fillStyle="#9ea3af";ctx.fillText(fmt(v),W-padR+14,y+8);}
   [[res,"壓力區","resZone"],[sup,"支撐區","supZone"]].forEach(([z,lab,zk],zi)=>{
-    if(!indShow[zk])return;
+    if(minute||!indShow[zk])return;
     ctx.fillStyle="rgba(150,155,168,.28)";
     ctx.fillRect(padL,Y(z[1]),W-padL-padR,Y(z[0])-Y(z[1]));
     const t=`${lab} ${fmt(z[0])}–${fmt(z[1])}`;
@@ -500,13 +556,14 @@ function drawChartBase(barsAll,hover){
       if(!started){ctx.moveTo(X(i),Y(v));started=true;}else ctx.lineTo(X(i),Y(v));});
     ctx.stroke();ctx.setLineDash([]);
   };
-  if(indShow.bollinger)[0,1,2].forEach(j=>
+  if(!minute&&indShow.bollinger)[0,1,2].forEach(j=>
     plot(bars.map((b,i)=>boll[base+i]?boll[base+i][j]:null),"#22d3ee",2,j===1?[2,6]:[7,6]));
   [[5,"ma5","#4da3ff"],[20,"ma20","#ffc107"],[60,"ma60","#e879f9"],[yearLineN(),"ma240","#a3e635"]].forEach(([n2,k,c])=>{
+    if(minute&&k==="ma240")return; // 年線/季線不適用分K，MA60為60根均線
     if(indShow[k])plot(bars.map((b,i)=>ma(n2,base+i)),c,3);});
   // marker strips ABOVE price area (never overlay candles):
   // events on the upper row, gap markers on the lower row.
-  const evs=((curDetail&&curDetail.events)||[]).filter(ev=>{
+  const evs=minute?[]:((curDetail&&curDetail.events)||[]).filter(ev=>{
     const m=EV_META[ev.type];return m&&indShow[m[0]];});
   const evIdx=ev=>bars.findIndex(b=>ev.date>=(b.from||b[0])&&ev.date<=(b.to||b[0]));
   ctx.font="bold 19px sans-serif";ctx.textAlign="center";
@@ -517,7 +574,7 @@ function drawChartBase(barsAll,hover){
     ctx.fillStyle=m[2];ctx.beginPath();ctx.arc(x,28,15,0,7);ctx.fill();
     ctx.fillStyle="#171321";ctx.fillText(m[3],x,35);
   });
-  const gapMap=indShow.gap?unfilledGaps(barsAll):new Map();
+  const gapMap=(!minute&&indShow.gap)?unfilledGaps(barsAll):new Map();
   const gaps=[...gapMap.entries()]
     .filter(([gi])=>gi>=base&&gi<base+bars.length)
     .map(([gi,g])=>[gi-base,...g]);
@@ -560,9 +617,9 @@ function drawChartBase(barsAll,hover){
   const il=bars.reduce((a,b,i)=>b[3]<bars[a][3]?i:a,0);
   ctx.font="bold 27px sans-serif";
   ctx.fillStyle="#ff4d4f";
-  ctx.fillText(`▲${fmt(bars[ih][2])} ${chartPeriod==="month"?bars[ih][0].slice(0,7).replace("-","/"):bars[ih][0].slice(5).replace("-","/")}`,Math.min(X(ih),W-padR-230),Y(bars[ih][2])-14);
+  ctx.fillText(`▲${fmt(bars[ih][2])} ${minute?bars[ih][0].slice(11):chartPeriod==="month"?bars[ih][0].slice(0,7).replace("-","/"):bars[ih][0].slice(5).replace("-","/")}`,Math.min(X(ih),W-padR-230),Y(bars[ih][2])-14);
   ctx.fillStyle="#20c997";
-  ctx.fillText(`▼${fmt(bars[il][3])} ${chartPeriod==="month"?bars[il][0].slice(0,7).replace("-","/"):bars[il][0].slice(5).replace("-","/")}`,Math.min(X(il),W-padR-230),Y(bars[il][3])+38);
+  ctx.fillText(`▼${fmt(bars[il][3])} ${minute?bars[il][0].slice(11):chartPeriod==="month"?bars[il][0].slice(0,7).replace("-","/"):bars[il][0].slice(5).replace("-","/")}`,Math.min(X(il),W-padR-230),Y(bars[il][3])+38);
   ctx.strokeStyle="#3a3d4a";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(padL,volY-16);ctx.lineTo(W-padR,volY-16);ctx.stroke();
   ctx.fillStyle="rgba(255,255,255,.03)";ctx.fillRect(padL,volY-10,W-padL-padR,volH+16);
   ctx.fillStyle="#c9cdd6";ctx.font="bold 25px sans-serif";ctx.fillText("成交量",padL+4,volY+24);
@@ -573,7 +630,8 @@ function drawChartBase(barsAll,hover){
     ctx.fillRect(X(i)-bw/2,volY+volH-h,bw,h);
   });
   ctx.fillStyle="#9ea3af";ctx.font="25px sans-serif";
-  const axisDate=b=>chartPeriod==="month"?b[0].slice(0,7).replace("-","/")
+  const axisDate=b=>minute?b[0].slice(11)
+    :chartPeriod==="month"?b[0].slice(0,7).replace("-","/")
     :b[0].slice(5).replace("-","/");
   ctx.fillText(axisDate(bars[0]),padL,volY+volH+36);
   const lastDate=axisDate(bars[bars.length-1]);
@@ -599,19 +657,19 @@ function drawChartBase(barsAll,hover){
     const el=document.querySelector("#kInfo");
     if(el){
       const srcIdx=(b.srcIdx!=null?b.srcIdx:base+hover);
-      const cv2=k=>cost[k]?cost[k][srcIdx]:null;
+      const cv2=k=>(minute||srcIdx<0||!cost[k])?null:cost[k][srcIdx];
       const dayEv=evs.filter(ev=>ev.date>=(b.from||b[0])&&ev.date<=(b.to||b[0]));
-      const gap=indShow.gap?gapMap.get(base+hover)||null:null;
+      const gap=(!minute&&indShow.gap)?gapMap.get(base+hover)||null:null;
       const gapDist=gap?(()=>{const lo=Math.min(gap[1],gap[2]),hi2=Math.max(gap[1],gap[2]);
         const cur=barsAll[barsAll.length-1][4];
         if(cur>=lo&&cur<=hi2)return "距現價 0%（現價在缺口內）";
         const pct=gap[0]>0?(cur-hi2)/cur*100:(lo-cur)/cur*100;
         return `距現價 ${fmt(Math.abs(pct))}%`;})():"";
-      el.innerHTML=`<b>${chartPeriod==="month"?b[0].slice(0,7).replace("-","/"):b[0].replace(/-/g,"/")}${chartPeriod==="week"?" 週":chartPeriod==="month"?" 月":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
+      el.innerHTML=`<b>${minute?b[0].replace(/-/g,"/"):chartPeriod==="month"?b[0].slice(0,7).replace("-","/"):b[0].replace(/-/g,"/")}${chartPeriod==="week"?" 週":chartPeriod==="month"?" 月":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
       +(indShow.ma5?`<span style="color:#4da3ff">MA5 ${m5?fmt(m5):"—"}</span>`:"")
       +(indShow.ma20?`<span style="color:#ffc107">MA20 ${m20?fmt(m20):"—"}</span>`:"")
       +(indShow.ma60?`<span style="color:#e879f9">MA60 ${ma(60,base+hover)?fmt(ma(60,base+hover)):"—"}</span>`:"")
-      +(indShow.ma240?`<span style="color:#a3e635">年線 ${ma(yearLineN(),base+hover)?fmt(ma(yearLineN(),base+hover)):"—"}</span>`:"")
+      +(!minute&&indShow.ma240?`<span style="color:#a3e635">年線 ${ma(yearLineN(),base+hover)?fmt(ma(yearLineN(),base+hover)):"—"}</span>`:"")
       +(cv2("main")?`<span style="color:#f87171">主力成本 ${fmt(cv2("main"))}</span>`:"")
       +(cv2("foreign")?`<span style="color:#a78bfa">外資成本 ${fmt(cv2("foreign"))}</span>`:"")
       +(cv2("trust")?`<span style="color:#34d399">投信成本 ${fmt(cv2("trust"))}</span>`:"")
@@ -810,6 +868,7 @@ function openDetail(code){
   curBars=bars;curDetail=d;
   curMonthly=d.monthlyBars||(w?w.monthlyBars:null)||null;
   curWeekly=d.weeklyBars||(w?w.weeklyBars:null)||null;
+  curMinute=d.searchOnly?null:(d.minuteBars||(w?w.minuteBars:null)||null);
   drawChart(bars);
   if(chartPeriod==="month"||chartPeriod==="week")ensurePeriodBars(chartPeriod);
   if(!d.chips&&code!=="大盤")loadChipsInto(code);
@@ -943,7 +1002,7 @@ function openUsDetail(c){
      <div class="note">整理自節目內容、可能遺漏，僅供參考、非投資建議。</div>
    </div>`;
   window.scrollTo(0,0);
-  curBars=bars;curDetail={market:"US",cost:{},events:[]};curMonthly=c.monthlyBars||null;curWeekly=c.weeklyBars||null;drawChart(bars);
+  curBars=bars;curDetail={market:"US",cost:{},events:[]};curMonthly=c.monthlyBars||null;curWeekly=c.weeklyBars||null;curMinute=c.minuteBars||null;drawChart(bars);
 }
 
 // ------------------------------------------------------------- 股票搜尋
