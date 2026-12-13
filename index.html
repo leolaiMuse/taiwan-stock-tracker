@@ -388,10 +388,12 @@ async function ensurePeriodBars(period){
   const cur=period==="month"?curMonthly:curWeekly;
   const minBars=period==="month"?12:26;
   if(!d||!d.searchOnly||(cur&&cur.length>=minBars))return;
-  const code=d.code,digit=code[0],cache=periodShardCache[period];
+  const code=d.code,digit=code[0];
+  const kind=period==="month"?"monthly":"weekly"; // shard files/cache use monthly|weekly
+  const cache=periodShardCache[kind];
   try{
     if(!cache[digit]){
-      const r=await fetch(`search-${period}-${digit}.json`);
+      const r=await fetch(`search-${kind}-${digit}.json`);
       if(!r.ok)throw new Error(period+" "+r.status);
       cache[digit]=await r.json();
     }
@@ -425,6 +427,7 @@ function resetView(){viewStart=null;viewCount=null;viewHover=null;}
 function drawChartBase(barsAll,hover){
   barsAll=chartBars(barsAll);
   const win=viewWindow(barsAll.length);
+  if(viewCount==null){viewCount=win.count;viewStart=win.start;} // range/period default: mapped count anchored at latest bar
   const bars=barsAll.slice(win.start,win.start+win.count),base=win.start;
   if(hover==null)hover=bars.length-1;
   hover=Math.max(0,Math.min(hover,bars.length-1));
