@@ -1158,15 +1158,21 @@ function renderNsf(){
   if(!NSF){el.innerHTML=`<div class="panel">國安基金追蹤資料載入中…</div>`;return;}
   const st=NSF.status||{}, pct=Math.min(100,(st.mediaDeployedYi||0)/(st.quotaYi||5000)*100);
   const est=NSF.estimate;
-  const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>推估持股（八大公股分點彙整）</h2>
-    <div class="note">推估：分點含一般客戶委託，不等於國安基金實際持股。</div>
-    <div class="tblwrap"><table><tr><th>股票</th><th>推估張數</th><th>推估成本</th><th>現價</th><th>市值（億）</th><th>未實現損益（億）</th></tr>
-    ${(est.holdings||[]).map(h=>`<tr><td>${esc(h.name)} <span class="code">${esc(h.code)}</span></td><td>${fmt(h.lots,0)}</td><td>${fmt(h.avgCost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.marketYi,1)}</td><td class="${cls(h.unrealizedYi)}">${fmt(h.unrealizedYi,1)}</td></tr>`).join("")}
+  const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>八大行庫推估持股（僅供參考）</h2>
+    <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。</div>
+    <div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0">
+      <span class="tag st-men">推估成本 ${fmt(est.costYi,1)} 億</span>
+      <span class="tag st-men">前30檔市值 ${fmt(est.marketYi,1)} 億</span>
+      <span class="tag ${est.unrealizedYi>=0?"st-bull":"st-bear"}">未實現 ${est.unrealizedYi>0?"+":""}${fmt(est.unrealizedYi,1)} 億</span>
+      <span class="tag ${est.realizedYi>=0?"st-bull":"st-bear"}">已實現（推估） ${est.realizedYi>0?"+":""}${fmt(est.realizedYi,2)} 億</span>
+    </div>
+    <div class="tblwrap"><table><tr><th>股票</th><th>推估張數</th><th>推估均價</th><th>成本（億）</th><th>現價</th><th>市值（億）</th><th>未實現（億）</th><th>已實現（億）</th></tr>
+    ${(est.holdings||[]).map(h=>`<tr><td>${esc(h.name)} <span class="code">${esc(h.code)}</span></td><td>${fmt(h.lots,0)}</td><td>${fmt(h.avgCost)}</td><td>${fmt(h.costYi,1)}</td><td>${fmt(h.price)}</td><td>${fmt(h.marketYi,1)}</td><td class="${cls(h.unrealizedYi)}">${h.unrealizedYi>0?"+":""}${fmt(h.unrealizedYi,2)}</td><td class="${cls(h.realizedYi)}">${h.realizedYi>0?"+":""}${fmt(h.realizedYi,2)}</td></tr>`).join("")}
     </table></div>
-    <div class="small" style="margin-top:8px">已實現損益（推估）：<span class="${cls(est.realizedYi)}">${fmt(est.realizedYi,1)} 億</span></div>
-    <h2 style="margin-top:16px">每日推估進出</h2>
-    <div class="tblwrap"><table><tr><th>日期</th><th>股票</th><th>淨買張數</th><th>金額（億）</th></tr>
-    ${(est.daily||[]).map(d=>`<tr><td>${esc(d.date)}</td><td>${esc(d.name)} <span class="code">${esc(d.code)}</span></td><td class="${cls(d.netLots)}">${fmt(d.netLots,0)}</td><td>${fmt(d.amountYi,1)}</td></tr>`).join("")}
+    <div class="small" style="margin-top:6px">共 ${fmt(est.holdingsCount,0)} 檔推估持股，表列成本前 30 檔；賣超超過推估庫存的部分視為原有持股，不計已實現。</div>
+    <h2 style="margin-top:16px">每日八大行庫進出（前10名彙總來源）</h2>
+    <div class="tblwrap"><table><tr><th>日期</th><th>合計買賣超（億）</th><th>買超第一名</th><th>賣超第一名</th></tr>
+    ${(est.daily||[]).slice().reverse().map(d=>`<tr><td>${esc(d.date)}</td><td class="${cls(d.totalYi)}">${d.totalYi>0?"+":""}${fmt(d.totalYi,1)}</td><td>${d.topBuy?esc(d.topBuy.name)+" "+esc(d.topBuy.code)+" +"+fmt(d.topBuy.amountYi,1)+" 億":"—"}</td><td>${d.topSell?esc(d.topSell.name)+" "+esc(d.topSell.code)+" "+fmt(d.topSell.amountYi,1)+" 億":"—"}</td></tr>`).join("")}
     </table></div></div>`
    :`<div class="panel" style="margin-bottom:12px"><h2>推估持股（尚未自動化）</h2>
     <div style="line-height:1.7">${esc(NSF.estimateNote||"")}</div>

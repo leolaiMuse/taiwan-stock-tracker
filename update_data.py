@@ -2145,6 +2145,91 @@ NSF_TIMELINE = [  # date, kind(official/media/branch), text
 ]
 
 
+def build_nsf_estimate(details):
+    """八大行庫日報前10名彙總推估 (reference only).
+
+    Seed: nsf-seed.json, manually compiled from public CubeLV 八大行庫日報
+    share pages (facts only, source attributed). CubeLV terms prohibit
+    automated mass access, so new issues are appended to the seed manually;
+    this function only re-aggregates and reprices with daily closes.
+    Only each day's top-10 buy/sell names are counted, and branch flow
+    includes ordinary client orders -- NOT National Stabilization Fund trades.
+    """
+    seed_path = os.path.join(HERE, "nsf-seed.json")
+    try:
+        with open(seed_path, encoding="utf-8") as f:
+            seed = json.load(f)
+    except Exception as e:
+        print("nsf seed missing:", e, file=sys.stderr)
+        return None
+    hold, daily = {}, []
+    for day in seed.get("days", []):
+        for code, name, lots, amt_wan in day.get("buys", []) + day.get("sells", []):
+            h = hold.setdefault(code, {"code": code, "name": name, "lots": 0.0,
+                                       "costWan": 0.0, "realizedWan": 0.0})
+            if lots > 0:
+                h["lots"] += lots
+                h["costWan"] += amt_wan
+            elif lots < 0 and h["lots"] > 0:
+                sell, proceeds = -lots, -amt_wan
+                avg = h["costWan"] / h["lots"]
+                covered = min(sell, h["lots"])
+                h["realizedWan"] += proceeds * covered / sell - avg * covered
+                h["costWan"] -= avg * covered
+                h["lots"] -= covered
+                if h["lots"] < 1e-9:
+                    h["lots"] = h["costWan"] = 0.0
+        b = day.get("buys") or [None]
+        s = day.get("sells") or [None]
+        daily.append({"date": day["date"], "totalYi": day.get("totalYi"),
+                      "topBuy": ({"code": b[0][0], "name": b[0][1],
+                                  "amountYi": round(b[0][3] / 10000, 2)} if b[0] else None),
+                      "topSell": ({"code": s[0][0], "name": s[0][1],
+                                   "amountYi": round(s[0][3] / 10000, 2)} if s[0] else None)})
+    rows = [h for h in hold.values() if h["lots"] > 0]
+    rows.sort(key=lambda h: -h["costWan"])
+    etf_prices = seed.get("etfPrices") or {}
+    out_rows = []
+    for h in rows:
+        price = None
+        det = (details or {}).get(h["code"]) or {}
+        if det.get("price") or det.get("close"):
+            price = det.get("price") or det.get("close")
+        elif h["costWan"] > 10000:  # >1億: try Yahoo close
+            for suffix in (".TW", ".TWO"):
+                try:
+                    bars = yahoo_chart(h["code"] + suffix, "5d", "1d")["bars"]
+                    if bars:
+                        price = bars[-1][4]
+                        break
+                except Exception:
+                    continue
+        if price is None:
+            price = etf_prices.get(h["code"])
+        market_yi = round(price * h["lots"] / 100000, 2) if price else None
+        out_rows.append({
+            "code": h["code"], "name": h["name"], "lots": round(h["lots"]),
+            "avgCost": round(h["costWan"] * 10 / h["lots"], 2),
+            "costYi": round(h["costWan"] / 10000, 2),
+            "price": price, "marketYi": market_yi,
+            "unrealizedYi": (round(market_yi - h["costWan"] / 10000, 2)
+                             if market_yi is not None else None),
+            "realizedYi": round(h["realizedWan"] / 10000, 3),
+        })
+    return {
+        "source": seed.get("source"), "sourceUrl": seed.get("sourceUrl"),
+        "from": seed.get("from"), "to": seed.get("to"),
+        "daysCompiled": len(daily),
+        "cumNetYi": round(sum(d["totalYi"] or 0 for d in daily), 1),
+        "costYi": round(sum(r["costYi"] for r in out_rows), 1),
+        "marketYi": round(sum(r["marketYi"] or 0 for r in out_rows[:30]), 1),
+        "unrealizedYi": round(sum(r["unrealizedYi"] or 0 for r in out_rows[:30]), 2),
+        "realizedYi": round(sum(h["realizedWan"] for h in hold.values()) / 10000, 3),
+        "holdings": out_rows[:30], "holdingsCount": len(out_rows),
+        "daily": daily,
+    }
+
+
 def build_nsf(details):
     """Emit nsf.json for the 國安基金追蹤 section (see note above)."""
     core = []
@@ -2178,10 +2263,10 @@ def build_nsf(details):
             "mediaAsOf": "2026-12-08",
             "officialNote": "護盤期間官方不公布買進標的與金額，停止護盤後才公布成本與損益",
         },
-        "estimate": None,  # branch-based estimate; see module note
-        "estimateNote": ("證交所券商買賣日報表需圖形驗證碼、一次查一檔且註明不得逕自散布，"
-                         "無法自動化彙整八大公股分點；有合法自動化資料源後，"
-                         "此區將顯示分點推估持股（張數／推估成本／市值／未實現與已實現損益）。"),
+        "estimate": build_nsf_estimate(details),
+        "estimateNote": ("以公開八大行庫日報每日買超/賣超前10名彙總推估，僅供參考："
+                         "只計入前10名，實際進出更大；分點含一般客戶委託，"
+                         "不等於國安基金實際持股。"),
         "core8": core,
         "branches": NSF_BRANCHES,
         "timeline": [{"date": d, "kind": k, "text": t}
