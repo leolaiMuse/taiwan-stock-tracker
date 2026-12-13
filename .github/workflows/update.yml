@@ -41,7 +41,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data.json gooaye.json search.json search-bars-*.json chips.json
+          git add data.json gooaye.json search.json search-bars-*.json search-monthly-*.json search-weekly-*.json chips.json
           if git diff --cached --quiet; then
             echo "資料沒有變化，不用 commit"
           else
