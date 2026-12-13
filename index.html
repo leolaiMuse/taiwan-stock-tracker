@@ -47,7 +47,12 @@ tr.click{cursor:pointer}tr.click:hover{background:#262833}
 .indgrid input{width:17px;height:17px;accent-color:#f59e0b;cursor:pointer}
 .indgrid i{display:inline-block;width:16px;height:3px;border-radius:2px;flex:0 0 auto}
 .indgrid .dot{width:11px;height:11px;border-radius:50%}
-.kinfo{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;min-height:34px;margin:8px 0 2px;font-size:15px;color:#d7dae2}.kinfo b{color:#fff;font-size:16px}
+.kbar{align-items:flex-end;gap:10px;flex-wrap:wrap}
+.kinfo{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;align-content:flex-start;height:58px;min-height:58px;max-height:58px;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain;margin:8px 0 2px;padding-right:4px;font-size:15px;line-height:1.5;color:#d7dae2}
+.kinfo>*{flex:0 0 auto;white-space:nowrap}.kinfo .tag{white-space:normal}
+.kinfo b{color:#fff;font-size:16px}
+.period-note{height:21px;min-height:21px;max-height:21px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:21px}
+.range{white-space:nowrap}
 canvas{width:100%;height:auto;display:block;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 .news a{color:var(--txt);text-decoration:none}.news a:hover{text-decoration:underline}
@@ -80,7 +85,8 @@ canvas:active{cursor:grabbing}
 .tag.st-neu{border-color:#8a8f9c;color:#cfd3dc;background:#262833}
 .tag.st-men{border-color:#5b5f6e;color:var(--mut)}
 footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
-@media(max-width:760px){.search{flex-basis:100%;max-width:none;margin-left:0}.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}}
+@media(max-width:1000px){.kinfo{height:84px;min-height:84px;max-height:84px}}
+@media(max-width:760px){.search{flex-basis:100%;max-width:none;margin-left:0}.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}.kinfo{height:92px;min-height:92px;max-height:92px;gap:4px 12px;font-size:14px;line-height:1.45}.period-note{height:42px;min-height:42px;max-height:42px;white-space:normal;font-size:12.5px;line-height:21px}}
 </style>
 </head>
 <body>
@@ -756,9 +762,9 @@ function openDetail(code){
        </div>
        <div class="small" style="margin-top:8px">${code==="大盤"?"指數無法人成本/事件資料，K線與技術指標照常顯示。設定會記在這台裝置。":d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
      </details>
-     <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
+     <div class="row kbar"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
        ${periodRangeHtml()}</div>
-     <div class="small" id="periodNote">${periodNote()}</div>
+     <div class="small period-note" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      ${(()=>{const fut=(d.events||[]).filter(ev=>ev.date>(bars[bars.length-1]||[])[0]);
@@ -900,9 +906,9 @@ function openUsDetail(c){
        </div>
        <div class="small" style="margin-top:8px">美股無法人／融資成本與台股事件標記，設定會記在這台裝置。</div>
      </details>
-     <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
+     <div class="row kbar"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
        ${periodRangeHtml()}</div>
-     <div class="small" id="periodNote">${periodNote()}</div>
+     <div class="small period-note" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
