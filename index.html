@@ -93,6 +93,8 @@ canvas:active{cursor:grabbing}
 .sdrop .smsg{padding:12px 16px;color:var(--mut);font-size:14px}
 .seg button{flex:1;background:var(--panel2);color:var(--txt);border:0;padding:13px 10px;font-size:17px;cursor:pointer}
 .seg button.on{background:var(--pur);color:#171321;font-weight:800}
+.nsfbar{height:14px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;overflow:hidden}.nsfbar i{display:block;height:100%;background:var(--pur)}
+.tblwrap{overflow-x:auto}.tblwrap table{min-width:640px}
 .fbtn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:15px;cursor:pointer}
 .fbtn.on{background:var(--pur);color:#171321;border-color:var(--pur);font-weight:700}
 .tag.st-bull{border-color:var(--blue);color:#a8d0ff;background:#1b2a44}
@@ -113,7 +115,7 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
 </header>
 <section class="mkt" id="marketStrip" aria-label="大盤資訊"></section>
 <div class="topbar">
-<div class="seg"><button id="segTw" onclick="setPage('tw')">台股分析</button><button id="segGoo" onclick="setPage('gooaye')">股癌追蹤</button></div>
+<div class="seg"><button id="segTw" onclick="setPage('tw')">台股分析</button><button id="segGoo" onclick="setPage('gooaye')">股癌追蹤</button><button id="segNsf" onclick="setPage('nsf')">國安基金追蹤</button></div>
 <div class="search"><input id="stockSearch" type="search" placeholder="輸入代號或股名查股票" autocomplete="off" aria-label="搜尋股票">
 <div id="searchDrop" class="sdrop"></div></div>
 </div>
@@ -122,6 +124,7 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
   <section id="view"></section>
   <section id="detail"></section>
   <section id="gooaye" style="display:none"></section>
+  <section id="nsf" style="display:none"></section>
 </main>
 <footer>
   資料來源：證交所／櫃買中心盤後公開資料、Yahoo Finance。排行上市＋上櫃個股合併，不含 ETF、權證、興櫃。
@@ -304,10 +307,12 @@ function render(){
   gooDetail=null;gooUsSymbol=null;searchDetail=null;
   $("#segTw").className=page==="tw"?"on":"";
   $("#segGoo").className=page==="gooaye"?"on":"";
+  $("#segNsf").className=page==="nsf"?"on":"";
   $("#tabs").style.display=page==="tw"?"flex":"none";
   $("#detail").style.display="none";
-  if(page==="gooaye"){$("#view").style.display="none";$("#gooaye").style.display="block";renderGooaye();return;}
-  $("#gooaye").style.display="none";
+  if(page==="gooaye"){$("#view").style.display="none";$("#nsf").style.display="none";$("#gooaye").style.display="block";renderGooaye();return;}
+  if(page==="nsf"){$("#view").style.display="none";$("#gooaye").style.display="none";$("#nsf").style.display="none";$("#nsf").style.display="block";renderNsf();return;}
+  $("#gooaye").style.display="none";$("#nsf").style.display="none";
   if(!DATA){$("#view").style.display="block";$("#view").innerHTML=`<div class="panel">資料載入中…</div>`;return;}
   $("#tabs").innerHTML=TABS.map(([k,t])=>
     `<button class="${tab===k?"on":""}" onclick="setTab('${k}')">${t}</button>`).join("");
@@ -1036,7 +1041,7 @@ function openDetail(code){
   const trend=score>=3?"多方轉強":score===1?"多方":score===-1?"空方":"空方轉弱";
   const sig=signals(bars);
   const news=(d.news||[]);
-  $("#view").style.display="none";$("#gooaye").style.display="none";
+  $("#view").style.display="none";$("#gooaye").style.display="none";$("#nsf").style.display="none";
   const el=$("#detail");el.style.display="block";
   el.innerHTML=`
    <button class="back" onclick="render()">← 返回</button>
@@ -1104,14 +1109,14 @@ function setRange(m){
 }
 const STANCE={bullish:["看多","st-bull"],bearish:["看空","st-bear"],neutral:["中立","st-neu"],mentioned:["僅提及","st-men"]};
 const GFILTERS=[["week","本週新提到"],["all","持續追蹤"],["tw","台股"],["us","美股"]];
-let page=location.hash==="#gooaye"?"gooaye":"tw", GOO=null, gFilter="week", gooDetail=null, gooUsSymbol=null;
+let page=location.hash==="#gooaye"?"gooaye":location.hash==="#nsf"?"nsf":"tw", GOO=null, NSF=null, gFilter="week", gooDetail=null, gooUsSymbol=null;
 function setPage(p){
   page=p; detailCode=null;
-  const h=p==="gooaye"?"#gooaye":"";
+  const h=p==="gooaye"?"#gooaye":p==="nsf"?"#nsf":"";
   if(location.hash!==h) history.replaceState(null,"",h||location.pathname+location.search);
   render(); window.scrollTo(0,0);
 }
-window.addEventListener("hashchange",()=>{page=location.hash==="#gooaye"?"gooaye":"tw";render();});
+window.addEventListener("hashchange",()=>{page=location.hash==="#gooaye"?"gooaye":location.hash==="#nsf"?"nsf":"tw";render();});
 function stanceTag(s){const [t,c]=STANCE[s]||[s,"st-men"];return `<span class="tag ${c}">${t}</span>`;}
 function pctTxt(v){return v==null?"—":`<span class="${cls(v)}">${v>0?"+":""}${fmt(v)}%</span>`;}
 function gooCard(c){
@@ -1146,6 +1151,52 @@ function renderGooaye(){
      <span class="small">共 ${cards.length} 檔</span></div>
    <div class="grid">${cards.map(gooCard).join("")}</div>`;
 }
+
+const NSF_KIND={official:["官方已確認","st-bull"],media:["媒體估計","st-neu"],branch:["分點推估","st-men"]};
+function renderNsf(){
+  const el=$("#nsf");
+  if(!NSF){el.innerHTML=`<div class="panel">國安基金追蹤資料載入中…</div>`;return;}
+  const st=NSF.status||{}, pct=Math.min(100,(st.mediaDeployedYi||0)/(st.quotaYi||5000)*100);
+  const est=NSF.estimate;
+  const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>推估持股（八大公股分點彙整）</h2>
+    <div class="note">推估：分點含一般客戶委託，不等於國安基金實際持股。</div>
+    <div class="tblwrap"><table><tr><th>股票</th><th>推估張數</th><th>推估成本</th><th>現價</th><th>市值（億）</th><th>未實現損益（億）</th></tr>
+    ${(est.holdings||[]).map(h=>`<tr><td>${esc(h.name)} <span class="code">${esc(h.code)}</span></td><td>${fmt(h.lots,0)}</td><td>${fmt(h.avgCost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.marketYi,1)}</td><td class="${cls(h.unrealizedYi)}">${fmt(h.unrealizedYi,1)}</td></tr>`).join("")}
+    </table></div>
+    <div class="small" style="margin-top:8px">已實現損益（推估）：<span class="${cls(est.realizedYi)}">${fmt(est.realizedYi,1)} 億</span></div>
+    <h2 style="margin-top:16px">每日推估進出</h2>
+    <div class="tblwrap"><table><tr><th>日期</th><th>股票</th><th>淨買張數</th><th>金額（億）</th></tr>
+    ${(est.daily||[]).map(d=>`<tr><td>${esc(d.date)}</td><td>${esc(d.name)} <span class="code">${esc(d.code)}</span></td><td class="${cls(d.netLots)}">${fmt(d.netLots,0)}</td><td>${fmt(d.amountYi,1)}</td></tr>`).join("")}
+    </table></div></div>`
+   :`<div class="panel" style="margin-bottom:12px"><h2>推估持股（尚未自動化）</h2>
+    <div style="line-height:1.7">${esc(NSF.estimateNote||"")}</div>
+    <div class="small" style="margin-top:8px">觀察分點（八大公股券商）：${(NSF.branches||[]).map(b=>`${esc(b.name)}（${esc(b.code)}）`).join("、")}。分點買賣超含一般客戶委託，只能當官股動向參考，不等於國安基金。</div></div>`;
+  el.innerHTML=`
+   <div class="note">官方已確認與推估分開標示：${esc(st.officialNote||"")}。僅供追蹤參考、非投資建議。</div>
+   <div class="panel" style="margin-bottom:12px">
+     <div class="row"><b style="font-size:20px">第${st.round}次護盤進行中</b><span class="tag st-bull">官方已確認</span></div>
+     <div class="small" style="margin:6px 0">授權日 ${esc(st.authorizedDate)}・法定額度 ${fmt(st.quotaYi,0)} 億（向金融機構借款 ${fmt(st.borrowYi,0)} 億＋借用四大基金 ${fmt(st.fundsYi,0)} 億）</div>
+     <div class="row"><span>媒體估計已動用約 ${fmt(st.mediaDeployedYi,0)} 億（其中台積電約 ${fmt(st.mediaTsmcYi,0)} 億，${esc(st.mediaAsOf)}）</span><span class="tag st-neu">媒體估計・非官方</span></div>
+     <div class="nsfbar" style="margin-top:8px"><i style="width:${pct}%"></i></div>
+     <div class="small" style="margin-top:6px">約占法定額度 ${fmt(pct,0)}%（以媒體估計計算）</div>
+   </div>
+   ${estHtml}
+   <div class="panel" style="margin-bottom:12px"><h2>歷史核心8檔（第9次官方持股名單）自授權日以來</h2>
+     <div class="note">第9次（2025）官方公布的8檔，不代表本次一定買進；價格為真實收盤，漲跌自 ${esc(st.authorizedDate)} 收盤起算。點列看K線明細。</div>
+     <div class="tblwrap"><table><tr><th>股票</th><th>授權日收盤</th><th>最新收盤</th><th>以來漲跌</th><th>期間高／低</th><th>期間成交量（張）</th></tr>
+     ${(NSF.core8||[]).map(c=>`<tr ${DATA&&(DATA.details||{})[c.code]?`style="cursor:pointer" onclick="openDetail('${esc(c.code)}')"`:''}><td>${esc(c.name)} <span class="code">${esc(c.code)}</span></td><td>${fmt(c.baseClose)}</td><td>${fmt(c.close)}</td><td>${pctTxt(c.sincePct)}</td><td>${fmt(c.highSince)}／${fmt(c.lowSince)}</td><td>${fmt(c.volumeLotsSince,0)}</td></tr>`).join("")}
+     </table></div></div>
+   <div class="panel" style="margin-bottom:12px"><h2>進場時間軸</h2>
+     ${(NSF.timeline||[]).map(t=>{const k=NSF_KIND[t.kind]||[t.kind,"st-men"];
+       return `<div style="margin:10px 0;line-height:1.65"><span class="tag ${k[1]}">${k[0]}</span> <b>${esc(t.date)}</b>　${esc(t.text)}</div>`;}).join("")}
+   </div>
+   <div class="panel"><h2>歷次護盤績效（第1–9次）</h2>
+     <div class="tblwrap"><table><tr><th>次數</th><th>期間</th><th>事件</th><th>投入（億）</th><th>損益（億）</th><th>資料性質</th></tr>
+     ${(NSF.history||[]).map(h=>`<tr><td>第${h.round}次</td><td>${esc(h.period)}</td><td>${esc(h.event)}</td><td>${fmt(h.deployedYi,2)}</td><td class="${cls(h.pnlYi)}">${h.pnlYi>0?"+":""}${fmt(h.pnlYi,2)}</td><td class="small">${esc(h.note)}</td></tr>`).join("")}
+     </table></div>
+     <div class="small" style="margin-top:8px">第1–4次財政部無正式逐次文件，為媒體彙整；第5次起依財政部附件／結算。</div>
+   </div>`;
+}
 function mentionsHtml(c){
   return `<h2 style="margin-top:20px">股癌提及紀錄</h2>`+(c.mentions||[]).map(m=>`
    <div style="margin:12px 0;line-height:1.65">
@@ -1163,7 +1214,7 @@ function openGooaye(symbol){
     return;
   }
   if(c.market==="US"&&(c.bars||[]).length>=2){openUsDetail(c);return;}
-  $("#view").style.display="none";$("#gooaye").style.display="none";
+  $("#view").style.display="none";$("#gooaye").style.display="none";$("#nsf").style.display="none";
   const el=$("#detail");el.style.display="block";
   el.innerHTML=`
    <button class="back" onclick="render()">← 返回股癌追蹤</button>
@@ -1187,7 +1238,7 @@ function openUsDetail(c){
   const score=(m5>m20?1:-1)+(c.price>m20?1:-1)+(hist[i]>0?1:-1);
   const trend=score>=3?"多方轉強":score===1?"多方":score===-1?"空方":"空方轉弱";
   const sig=signals(bars);
-  $("#view").style.display="none";$("#gooaye").style.display="none";
+  $("#view").style.display="none";$("#gooaye").style.display="none";$("#nsf").style.display="none";
   const el=$("#detail");el.style.display="block";
   el.innerHTML=`
    <button class="back" onclick="render()">← 返回股癌追蹤</button>
@@ -1419,6 +1470,8 @@ function renderMarket(){
 let mktResizeT=null;
 window.addEventListener("resize",()=>{clearTimeout(mktResizeT);
   mktResizeT=setTimeout(()=>drawIntraday(null),150);});
+fetch("nsf.json").then(r=>r.json()).then(d=>{NSF=d;if(page==="nsf")render();})
+  .catch(e=>{if(page==="nsf")$("#nsf").innerHTML=`<div class="panel">國安基金資料載入失敗：${esc(e.message)}</div>`;});
 fetch("gooaye.json").then(r=>r.json()).then(d=>{GOO=d;if(page==="gooaye")render();})
   .catch(e=>{if(page==="gooaye")$("#gooaye").innerHTML=`<div class="panel">股癌資料載入失敗：${esc(e.message)}</div>`;});
 fetch("data.json").then(r=>r.json()).then(d=>{

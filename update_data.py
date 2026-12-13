@@ -27,6 +27,7 @@ GOOAYE_PATH = os.path.join(HERE, "gooaye.json")
 SEARCH_PATH = os.path.join(HERE, "search.json")
 CHIPS_PATH = os.path.join(HERE, "chips.json")
 COMPARE_PATH = os.path.join(HERE, "compare.json")
+NSF_PATH = os.path.join(HERE, "nsf.json")
 TPE = timezone(timedelta(hours=8))
 HIST_BARS = 300  # ~14 months: 1-year view (240) + MA240 年線 headroom
 MONTHLY_BARS = 60  # ~5 years of monthly bars for 月K (separate from daily)
@@ -2099,6 +2100,103 @@ def build_compare(universe, stored, all_dates, date):
           f"{os.path.getsize(COMPARE_PATH)/1e6:.2f}MB")
 
 
+# --- 國安基金追蹤 (National Stabilization Fund) ---------------------------
+# Official holdings/trades are NOT disclosed during an intervention; they are
+# published only after the exit decision. The TWSE broker daily report (BSR)
+# that would allow 八大公股券商分點 estimation is captcha-gated, one stock at
+# a time, and marked 不得逕自散布, so it is not automatable at scale for a
+# public site. build_nsf therefore emits: official status, media estimates
+# (labelled), the 9th-round core-8 watchlist with real prices since the
+# 2026-11-06 authorization, a media-events timeline, the branch watchlist,
+# and past-round performance. `estimate` stays null until a licensed /
+# automatable branch feed exists; its schema (daily/holdings/realized) is
+# what the frontend renders when populated.
+NSF_CORE8 = [("2330", "台積電"), ("2454", "聯發科"), ("3711", "日月光投控"),
+             ("2308", "台達電"), ("2382", "廣達"), ("2317", "鴻海"),
+             ("2881", "富邦金"), ("1301", "台塑")]
+NSF_BRANCHES = [  # 八大公股券商 (TWSE broker codes, head offices)
+    {"code": "1040", "name": "臺銀證券", "bank": "臺灣銀行"},
+    {"code": "1030", "name": "土銀", "bank": "土地銀行"},
+    {"code": "1020", "name": "合庫", "bank": "合作金庫"},
+    {"code": "5380", "name": "第一金", "bank": "第一銀行"},
+    {"code": "9300", "name": "華南永昌", "bank": "華南銀行"},
+    {"code": "1230", "name": "彰銀", "bank": "彰化銀行"},
+    {"code": "7000", "name": "兆豐", "bank": "兆豐銀行"},
+    {"code": "1110", "name": "台灣企銀", "bank": "臺灣中小企業銀行"},
+]
+NSF_HISTORY = [  # round, period, event, deployed億, pnl億, note
+    [1, "2000/03/16–03/20", "首次政黨輪替", 542, -500, "媒體整理"],
+    [2, "2000/10/03–11/15", "網路泡沫／核四停建", 1227, 226, "媒體整理"],
+    [3, "2004/05/20–06/01", "319槍擊案", 16, 35, "媒體整理"],
+    [4, "2008/09/18–12/17", "金融海嘯", 600, 319.23, "媒體整理"],
+    [5, "2011/12/21–2012/04/20", "歐債危機", 429.66, 35, "財政部附件（淨利35億餘）"],
+    [6, "2015/08/26–2016/04/12", "人民幣貶值", 196.58, 12.11, "財政部附件"],
+    [7, "2020/03/20–10/12", "COVID-19疫情", 7.57, 2.58, "財政部附件"],
+    [8, "2022/07/13–2023/04/13", "通膨升息", 545.08, 112.96, "財政部附件（淨利）"],
+    [9, "2025/04/09–2026/01/12", "美國對等關稅", 122.5, 99.32, "財政部結算；2026/05/06全數出清"],
+]
+NSF_TIMELINE = [  # date, kind(official/media/branch), text
+    ["2026-11-06", "official", "管理委員會決議授權第10次護盤（盤後宣布）"],
+    ["2026-11-16", "media", "媒體觀察：明顯點火加碼"],
+    ["2026-11-20", "branch", "八大行庫分點統計：11/16–11/20連5日買超合計約1,159億元（分點含一般客戶委託，不等於國安基金）"],
+    ["2026-11-25", "media", "媒體觀察：11/25–11/27火力全開，25日買進台積電逾2萬張、力守2,000元"],
+    ["2026-12-08", "media", "媒體估計：累計動用近2,000億元，其中台積電約1,600億元（非官方數字）"],
+    ["2026-12-11", "branch", "八大行庫分點統計：連6日買超合計約702億元，12/11單日買超約189億元（分點統計，非國安基金官方）"],
+]
+
+
+def build_nsf(details):
+    """Emit nsf.json for the 國安基金追蹤 section (see note above)."""
+    core = []
+    for code, name in NSF_CORE8:
+        bars = ((details or {}).get(code) or {}).get("bars") or []
+        if not bars:
+            try:
+                bars = yahoo_chart(code + ".TW", "6mo", "1d")["bars"]
+            except Exception as e:
+                print("nsf core", code, "failed:", e, file=sys.stderr)
+        if not bars:
+            continue
+        base = [b for b in bars if b[0] <= "2026-11-06"][-1]
+        since = [b for b in bars if b[0] > "2026-11-06"] or [bars[-1]]
+        last = bars[-1]
+        core.append({
+            "code": code, "name": name,
+            "baseDate": base[0], "baseClose": base[4],
+            "date": last[0], "close": last[4],
+            "sincePct": round((last[4] / base[4] - 1) * 100, 2),
+            "highSince": max(b[2] for b in since),
+            "lowSince": min(b[3] for b in since),
+            "volumeLotsSince": int(sum(b[5] for b in since) // 1000),
+        })
+    out = {
+        "generatedAt": datetime.now(TPE).isoformat(),
+        "status": {
+            "round": 10, "authorizedDate": "2026-11-06",
+            "quotaYi": 5000, "borrowYi": 2000, "fundsYi": 3000,
+            "mediaDeployedYi": 2000, "mediaTsmcYi": 1600,
+            "mediaAsOf": "2026-12-08",
+            "officialNote": "護盤期間官方不公布買進標的與金額，停止護盤後才公布成本與損益",
+        },
+        "estimate": None,  # branch-based estimate; see module note
+        "estimateNote": ("證交所券商買賣日報表需圖形驗證碼、一次查一檔且註明不得逕自散布，"
+                         "無法自動化彙整八大公股分點；有合法自動化資料源後，"
+                         "此區將顯示分點推估持股（張數／推估成本／市值／未實現與已實現損益）。"),
+        "core8": core,
+        "branches": NSF_BRANCHES,
+        "timeline": [{"date": d, "kind": k, "text": t}
+                     for d, k, t in NSF_TIMELINE],
+        "history": [{"round": r, "period": per, "event": ev,
+                     "deployedYi": dep, "pnlYi": pnl, "note": note}
+                    for r, per, ev, dep, pnl, note in NSF_HISTORY],
+    }
+    with open(NSF_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"nsf: core8 {len(core)}/8, "
+          f"{os.path.getsize(NSF_PATH)/1e3:.1f}KB")
+
+
+
 def load_old():
     try:
         with open(DATA_PATH, encoding="utf-8") as f:
@@ -2330,6 +2428,10 @@ def main():
             build_search(rows, date)
         except Exception as e:
             print("search build failed:", e, file=sys.stderr)
+    try:
+        build_nsf(details)
+    except Exception as e:
+        print("nsf build failed:", e, file=sys.stderr)
     try:
         refresh_gooaye()
     except Exception as e:
