@@ -1067,7 +1067,6 @@ function openDetail(code){
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      ${(()=>{const fut=(d.events||[]).filter(ev=>ev.date>(bars[bars.length-1]||[])[0]);
        return fut.length?`<div class="note">即將到來：${fut.map(ev=>`${ev.date.slice(5).replace("-","/")} ${esc(ev.label)}`).join("　・　")}</div>`:"";})()}
-     ${compareHtml()}
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
      <span class="small">MACD柱 <span class="${cls(hist[i])}">${hist[i]>0?"+":""}${fmt(hist[i])}</span>　KD K${fmt(ks[i],0)} D${fmt(ds[i],0)}</span></div>
      <h2 style="margin-top:20px">訊號（近20日）</h2>
@@ -1076,6 +1075,7 @@ function openDetail(code){
        :`<div class="small">近20日無明顯型態訊號</div>`}
      ${code==="大盤"?"":`<h2 style="margin-top:20px">籌碼摘要</h2>
      <div id="chipsBox">${d.chips?chipsHtml(d.chips):`<div class="small">籌碼資料載入中…</div>`}</div>`}
+     ${compareHtml()}
      ${d.searchOnly||code==="大盤"?"":`<h2 style="margin-top:20px">相關新聞</h2>`}
      ${d.searchOnly||code==="大盤"?"":news.length?`<ul class="news">${news.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>
        <div class="small">${esc(n.publisher||"")}　${esc((n.publishedAt||"").slice(0,16).replace("T"," "))}</div></li>`).join("")}</ul>`
@@ -1214,13 +1214,13 @@ function openUsDetail(c){
      <div class="small period-note" id="periodNote">${periodNote()}</div>
      <canvas id="kchart"></canvas>
      <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
-     ${compareHtml()}
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
      <span class="small">MACD柱 <span class="${cls(hist[i])}">${hist[i]>0?"+":""}${fmt(hist[i])}</span>　KD K${fmt(ks[i],0)} D${fmt(ds[i],0)}</span></div>
      <h2 style="margin-top:20px">訊號（近20日）</h2>
      ${sig.length?sig.map(x=>`<div style="margin:8px 0"><span class="tag">${x[0]} ${x[1]}</span>
        <span class="small">${x[2]}　${x[3]}</span></div>`).join("")
        :`<div class="small">近20日無明顯型態訊號</div>`}
+     ${compareHtml()}
      ${mentionsHtml(c)}
      <div class="note">整理自節目內容、可能遺漏，僅供參考、非投資建議。</div>
    </div>`;
