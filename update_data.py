@@ -33,6 +33,8 @@ UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 INST_MAP = {}
 _CHART_CACHE = {}
 MARGIN_MAP = {}
+TWSE_MARKET_RAW = {}  # date_compact -> {taiex, amountYi} from MI_INDEX
+TWSE_MARGIN_AMT = {}  # date_compact -> 融資金額增減（億） from MI_MARGN summary
 
 WATCHLIST = [
     ("^TWII", "加權指數", "大盤", "index"),
@@ -94,6 +96,22 @@ def twse_daily(date):
     rows = []
     for table in d.get("tables", []):
         fields = table.get("fields") or []
+        if fields[:2] == ["指數", "收盤指數"]:
+            for r in table.get("data", []):
+                if str(r[0]).strip() == "發行量加權股價指數":
+                    chg = num(r[3])
+                    if chg is not None and "-" in str(r[2]):
+                        chg = -abs(chg)
+                    TWSE_MARKET_RAW.setdefault(date, {})["taiex"] = {
+                        "value": num(r[1]), "change": chg,
+                        "changePct": num(r[4])}
+        if fields and fields[0] == "成交統計":
+            for r in table.get("data", []):
+                if str(r[0]).startswith("總計"):
+                    amt = num(r[1])
+                    if amt is not None:
+                        TWSE_MARKET_RAW.setdefault(date, {})["amountYi"] = \
+                            round(amt / 1e8, 2)
         if "證券代號" not in fields or "收盤價" not in fields:
             continue
         idx = {f: i for i, f in enumerate(fields)}
@@ -339,6 +357,14 @@ def section_margin(rows_by_code, date_compact):
     if d.get("stat") == "OK":
         for table in d.get("tables", []):
             fields = table.get("fields") or []
+            if fields and fields[0] == "項目":
+                for r in table.get("data", []):
+                    if str(r[0]).startswith("融資金額"):
+                        prev, today = num(r[4]), num(r[5])  # 仟元
+                        if prev is not None and today is not None:
+                            TWSE_MARGIN_AMT[date_compact] = \
+                                round((today - prev) * 1000 / 1e8, 2)
+                continue
             if "代號" not in fields:
                 continue
             idx = {f: i for i, f in enumerate(fields)}
@@ -387,6 +413,138 @@ def section_margin(rows_by_code, date_compact):
     return {"date": None, "leftTitle": "融資增加前 10", "left": inc,
             "rightTitle": "融資減少前 10", "right": dec,
             "note": "融資餘額單日增減（張），上市＋上櫃個股合併；晚間資料公布後更新，未公布時顯示前一交易日。"}
+
+
+# ------------------------------------------------------------- market strip
+def _yahoo_index_intraday(date):
+    """TAIEX intraday 5-min closes for `date` from Yahoo ^TWII.
+
+    TWSE has no free historical intraday index series endpoint, so this
+    one card uses Yahoo (noted in README/UI). Returns dict or None.
+    After the close it is that day's full 09:00-13:30 session; if the
+    requested date is unavailable the latest session is returned with
+    its own date so the UI can label it honestly.
+    """
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           + urllib.parse.quote("^TWII") + "?range=5d&interval=5m")
+    d = fetch_json(url)
+    result = (d.get("chart", {}).get("result") or [None])[0]
+    if not result:
+        return None
+    ts = result.get("timestamp") or []
+    closes = (result.get("indicators", {}).get("quote") or [{}])[0] \
+        .get("close") or []
+    by_day = {}
+    for t, c in zip(ts, closes):
+        if c is None:
+            continue
+        dt = datetime.fromtimestamp(t, TPE)
+        by_day.setdefault(dt.strftime("%Y-%m-%d"), []).append(
+            [dt.strftime("%H:%M"), round(c, 2)])
+    if not by_day:
+        return None
+    day = date if date in by_day else max(by_day)
+    days = sorted(by_day)
+    prev_close = None
+    idx = days.index(day)
+    if idx > 0 and by_day[days[idx - 1]]:
+        prev_close = by_day[days[idx - 1]][-1][1]
+    return {"date": day, "points": by_day[day], "prevClose": prev_close,
+            "source": "Yahoo Finance ^TWII 5分鐘"}
+
+
+def build_market(rows, date, date_compact, old, inst_ready, margin_ready):
+    """Market overview strip data -> data.json `market`.
+
+    Official TWSE/TPEx sources; the only estimates are the TPEx parts
+    of institutional amount and margin-amount change (TPEx publishes
+    lots, not amounts), computed as lots x close and labelled as such.
+    Each sub-field keeps its previous value/date when its source has
+    not published yet (14:10 run keeps 15:30/21:30 fields, etc.).
+    """
+    m = dict(old or {})
+    m["date"] = date
+    raw = TWSE_MARKET_RAW.get(date_compact, {})
+    if raw.get("taiex"):
+        m["taiex"] = dict(raw["taiex"], date=date)
+    stocks = [r for r in rows if is_common_stock(r["code"])]
+    m["limitUp"] = sum(1 for r in stocks if r.get("isLimitUp"))
+    m["limitDown"] = sum(1 for r in stocks if r.get("isLimitDown"))
+    # TPEx index (official openapi, current month daily list)
+    try:
+        for r in fetch_json("https://www.tpex.org.tw/openapi/v1/tpex_index"):
+            if str(r.get("Date")) == date_compact:
+                close, chg = num(r.get("Close")), num(r.get("Change"))
+                prev = close - chg if close is not None and chg is not None \
+                    else None
+                m["otcIndex"] = {
+                    "value": close, "change": chg,
+                    "changePct": round(chg / prev * 100, 2) if prev else None,
+                    "date": date}
+                break
+    except Exception as e:
+        print("market TPEx index failed:", e, file=sys.stderr)
+    # Traded amount: TWSE total (MI_INDEX 總計) + TPEx total
+    try:
+        d = fetch_json(
+            "https://www.tpex.org.tw/web/stock/aftertrading/"
+            "daily_close_quotes/stk_quote_result.php?l=zh-tw&o=json&d="
+            + _roc_slash(date))
+        otc_amt = None
+        for table in d.get("tables", []):
+            v = num(table.get("totalTradingAmount"))
+            if v is not None:
+                otc_amt = round(v / 1e8, 2)
+                break
+        if raw.get("amountYi") is not None and otc_amt is not None \
+                and str(d.get("date")) == date_compact:
+            m["amount"] = {"totalYi": round(raw["amountYi"] + otc_amt, 2),
+                           "twseYi": raw["amountYi"], "otcYi": otc_amt,
+                           "date": date}
+    except Exception as e:
+        print("market TPEx amount failed:", e, file=sys.stderr)
+    # Institutional total amount （億）: TWSE BFI82U official +
+    # TPEx estimate (net lots x close; TPEx publishes lots only).
+    if inst_ready:
+        try:
+            d = fetch_json("https://www.twse.com.tw/fund/BFI82U"
+                           f"?response=json&dayDate={date_compact}&type=day")
+            twse_yi = None
+            for r in d.get("data", []):
+                if str(r[0]).strip() == "合計":
+                    v = num(r[3])
+                    twse_yi = round(v / 1e8, 2) if v is not None else None
+            if twse_yi is not None:
+                otc_est = sum(
+                    (INST_MAP.get(r["code"], (0, 0, 0, 0))[3] or 0)
+                    * r["close"] for r in rows if r["market"] == "上櫃") / 1e5
+                m["inst"] = {"totalYi": round(twse_yi + otc_est, 2),
+                             "twseYi": twse_yi,
+                             "otcEstYi": round(otc_est, 2), "date": date}
+        except Exception as e:
+            print("market institutional amount failed:", e, file=sys.stderr)
+    # Margin amount change （億）: TWSE official 融資金額 delta +
+    # TPEx estimate (balance delta lots x close).
+    if margin_ready and date_compact in TWSE_MARGIN_AMT:
+        otc_est = sum(
+            (MARGIN_MAP.get(r["code"], (0, 0, None))[1] or 0) * r["close"]
+            for r in rows if r["market"] == "上櫃") / 1e5
+        twse_yi = TWSE_MARGIN_AMT[date_compact]
+        m["margin"] = {"deltaYi": round(twse_yi + otc_est, 2),
+                       "twseYi": twse_yi, "otcEstYi": round(otc_est, 2),
+                       "date": date}
+    # Intraday TAIEX line (Yahoo; see _yahoo_index_intraday)
+    try:
+        intra = _yahoo_index_intraday(date)
+        if intra:
+            if intra["date"] == date and m.get("taiex", {}).get("change") \
+                    is not None and m["taiex"].get("value") is not None:
+                intra["prevClose"] = round(
+                    m["taiex"]["value"] - m["taiex"]["change"], 2)
+            m["intraday"] = intra
+    except Exception as e:
+        print("market intraday failed:", e, file=sys.stderr)
+    return m
 
 
 # ------------------------------------------------------------------- Yahoo
@@ -1426,6 +1584,7 @@ def main():
     data = {
         "generatedAt": now.isoformat(),
         "watchlist": old.get("watchlist", []),
+        "market": old.get("market", {}),
         "sections": old.get("sections", {}),
         "details": old.get("details", {}),
     }
@@ -1471,18 +1630,22 @@ def main():
                 rows, date, prev_index)
         except Exception as e:
             print("contribution failed:", e, file=sys.stderr)
+        inst_ready = False
         try:
             sec = section_institutional(by_code, date_compact)
             if sec["left"] or sec["right"]:
                 sec["date"] = date
                 data["sections"]["inst"] = sec
+                inst_ready = True
         except Exception as e:
             print("institutional failed:", e, file=sys.stderr)
+        margin_ready = False
         try:
             sec = section_margin(by_code, date_compact)
             if sec["left"] or sec["right"]:
                 sec["date"] = date
                 data["sections"]["margin"] = sec
+                margin_ready = True
         except Exception as e:
             print("margin failed:", e, file=sys.stderr)
         try:
@@ -1497,6 +1660,12 @@ def main():
             data["sections"]["pullback"] = section_pullback(rows, date)
         except Exception as e:
             print("pullback failed:", e, file=sys.stderr)
+        try:
+            data["market"] = build_market(rows, date, date_compact,
+                                          old.get("market", {}),
+                                          inst_ready, margin_ready)
+        except Exception as e:
+            print("market strip failed:", e, file=sys.stderr)
     else:
         by_code = {}
         print("no market rows; keeping previous sections", file=sys.stderr)
@@ -1512,8 +1681,8 @@ def main():
         entry = next((w for w in data["watchlist"]
                       if w.get("symbol") == symbol), None)
         try:
-            chart = yahoo_chart(symbol, "6mo", "1d")
-            bars = chart["bars"]
+            chart = yahoo_chart(symbol, "2y", "1d")
+            bars = chart["bars"][-HIST_BARS:]
             last, prev = bars[-1], bars[-2]
             entry = {
                 "symbol": symbol, "name": name, "code": code, "kind": kind,

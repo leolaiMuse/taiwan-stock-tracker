@@ -54,6 +54,14 @@ canvas:active{cursor:grabbing}
 .news li{margin:10px 0;line-height:1.5}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.chip{background:#2a2438;border:1px solid #4a3f6b;color:#d6c6ff;border-radius:999px;padding:3px 10px;font-size:13px;line-height:1.4}.score{display:inline-block;background:#3b2d5c;color:#e6dcff;border-radius:8px;padding:4px 10px;font-weight:700}
 .limit-up{background:#e03131;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}.limit-dn{background:#0ca678;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}
+.mkt{display:flex;gap:10px;overflow-x:auto;padding:12px 16px 2px;scrollbar-width:thin}
+.mcard{flex:0 0 auto;min-width:168px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.mcard.wide{flex:1 1 360px;min-width:320px}
+.mcard.click{cursor:pointer}.mcard.click:hover{border-color:#4a4e5e}
+.mlab{color:var(--mut);font-size:13px}
+.mval{font-size:24px;font-weight:800;margin:3px 0}
+.munit{font-size:14px;font-weight:600;margin-left:3px}
+.mcard canvas{cursor:pointer}
 .topbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:14px 16px 0}
 .seg{display:flex;gap:0;flex:0 1 520px;min-width:280px;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .search{position:relative;flex:1 1 300px;max-width:560px;margin-left:auto}
@@ -82,6 +90,7 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
   <div class="sub" id="genAt">載入中…</div>
   <div class="sub">平日盤後分批自動更新：14:10 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:30 三大法人買賣超　・　21:30 融資增減</div>
 </header>
+<section class="mkt" id="marketStrip" aria-label="大盤資訊"></section>
 <div class="topbar">
 <div class="seg"><button id="segTw" onclick="setPage('tw')">台股分析</button><button id="segGoo" onclick="setPage('gooaye')">股癌追蹤</button></div>
 <div class="search"><input id="stockSearch" type="search" placeholder="輸入代號或股名查股票" autocomplete="off" aria-label="搜尋股票">
@@ -600,11 +609,11 @@ function openDetail(code){
          <h4>MA：移動平均線</h4>
          ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${c}"></i>${t}</label>`).join("")}
-         ${d.searchOnly?"":`<h4>事件標記（標在K線圖上方，不擋K線）</h4>`+
+         ${d.searchOnly||code==="大盤"?"":`<h4>事件標記（標在K線圖上方，不擋K線）</h4>`+
          [["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i class="dot" style="background:${c}"></i>${t}</label>`).join("")}
        </div>
-       <div class="small" style="margin-top:8px">${d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
+       <div class="small" style="margin-top:8px">${code==="大盤"?"指數無法人成本/事件資料，K線與技術指標照常顯示。設定會記在這台裝置。":d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
      </details>
      <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
        <span class="range" style="flex:none">${[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]].map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("")}</span></div>
@@ -618,10 +627,10 @@ function openDetail(code){
      ${sig.length?sig.map(s=>`<div style="margin:8px 0"><span class="tag">${s[0]} ${s[1]}</span>
        <span class="small">${s[2]}　${s[3]}</span></div>`).join("")
        :`<div class="small">近20日無明顯型態訊號</div>`}
-     <h2 style="margin-top:20px">籌碼摘要</h2>
-     <div id="chipsBox">${d.chips?chipsHtml(d.chips):`<div class="small">籌碼資料載入中…</div>`}</div>
-     ${d.searchOnly?"":`<h2 style="margin-top:20px">相關新聞</h2>`}
-     ${d.searchOnly?"":news.length?`<ul class="news">${news.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>
+     ${code==="大盤"?"":`<h2 style="margin-top:20px">籌碼摘要</h2>
+     <div id="chipsBox">${d.chips?chipsHtml(d.chips):`<div class="small">籌碼資料載入中…</div>`}</div>`}
+     ${d.searchOnly||code==="大盤"?"":`<h2 style="margin-top:20px">相關新聞</h2>`}
+     ${d.searchOnly||code==="大盤"?"":news.length?`<ul class="news">${news.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>
        <div class="small">${esc(n.publisher||"")}　${esc((n.publishedAt||"").slice(0,16).replace("T"," "))}</div></li>`).join("")}</ul>`
        :`<div class="small">暫無相關新聞</div>`}
    </div>`;
@@ -629,7 +638,7 @@ function openDetail(code){
     const panel=$("#detail .panel");if(gc&&panel)panel.insertAdjacentHTML("beforeend",mentionsHtml(gc));}
   window.scrollTo(0,0);
   curBars=bars;curDetail=d;drawChart(bars);
-  if(!d.chips)loadChipsInto(code);
+  if(!d.chips&&code!=="大盤")loadChipsInto(code);
 }
 function setRange(m){rangeMonths=m;if(gooUsSymbol)openGooaye(gooUsSymbol);else openDetail(detailCode);}
 const STANCE={bullish:["看多","st-bull"],bearish:["看空","st-bear"],neutral:["中立","st-neu"],mentioned:["僅提及","st-men"]};
@@ -839,13 +848,120 @@ async function openSearchStock(s){
     else if(e.key==="Escape")searchDrop("");
   });
 })();
+
+// ---------------------------------------------------------- market strip
+let MKT_INTRA=null;
+function mktTab(k){
+  page="tw";tab=k;detailCode=null;
+  if(location.hash)history.replaceState(null,"",location.pathname+location.search);
+  render();
+  requestAnimationFrame(()=>{const el=$("#tabs");
+    if(el)el.scrollIntoView({behavior:"smooth",block:"start"});});
+}
+function openIndexDetail(){
+  const w=DATA?(DATA.watchlist||[]).find(x=>x.code==="大盤"):null;
+  if(!w||!(w.bars||[]).length)return;
+  page="tw";
+  if(location.hash)history.replaceState(null,"",location.pathname+location.search);
+  render();openDetail("大盤");
+}
+function drawIntraday(hover){
+  const cv=$("#mktIntra");if(!cv||!MKT_INTRA)return;
+  const pts=MKT_INTRA.points,prev=MKT_INTRA.prevClose;
+  const W=cv.width=cv.clientWidth*2,H=cv.height=184;
+  const ctx=cv.getContext("2d");
+  const vals=pts.map(p=>p[1]);if(prev!=null)vals.push(prev);
+  let hi=Math.max(...vals),lo=Math.min(...vals);
+  const pad=(hi-lo)*0.08||1;hi+=pad;lo-=pad;
+  const padL=8,padR=118,padT=14,padB=30;
+  const X=i=>padL+i/(pts.length-1)*(W-padL-padR);
+  const Y=v=>padT+(hi-v)/(hi-lo)*(H-padT-padB);
+  const up=pts[pts.length-1][1]>=(prev??pts[0][1]);
+  const col=up?"#ff4d4f":"#20c997";
+  ctx.clearRect(0,0,W,H);ctx.font="22px sans-serif";
+  if(prev!=null){ctx.strokeStyle="#6b7280";ctx.setLineDash([6,6]);
+    ctx.beginPath();ctx.moveTo(padL,Y(prev));ctx.lineTo(W-padR,Y(prev));ctx.stroke();
+    ctx.setLineDash([]);ctx.fillStyle="#9ea3af";
+    ctx.fillText("昨收 "+fmt(prev,0),W-padR+10,Y(prev)+7);}
+  ctx.beginPath();
+  pts.forEach((p,i)=>i?ctx.lineTo(X(i),Y(p[1])):ctx.moveTo(X(i),Y(p[1])));
+  ctx.strokeStyle=col;ctx.lineWidth=3;ctx.stroke();
+  ctx.lineTo(X(pts.length-1),H-padB);ctx.lineTo(X(0),H-padB);ctx.closePath();
+  ctx.fillStyle=up?"rgba(255,77,79,.14)":"rgba(32,201,151,.14)";ctx.fill();
+  ctx.fillStyle="#9ea3af";
+  ctx.fillText(fmt(Math.max(...pts.map(p=>p[1])),0),W-padR+10,padT+8);
+  ctx.fillText(fmt(Math.min(...pts.map(p=>p[1])),0),W-padR+10,H-padB);
+  ctx.fillText(pts[0][0],padL,H-6);
+  const lastT=pts[pts.length-1][0];
+  ctx.fillText(lastT,W-padR-ctx.measureText(lastT).width,H-6);
+  if(hover!=null&&pts[hover]){
+    ctx.strokeStyle="#4a4e5e";ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(X(hover),padT);ctx.lineTo(X(hover),H-padB);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();
+    ctx.arc(X(hover),Y(pts[hover][1]),6,0,7);ctx.fill();
+    const info=$("#mktIntraInfo");
+    if(info)info.textContent=`${pts[hover][0]}　${fmt(pts[hover][1])}`+
+      (prev?`（${pts[hover][1]>=prev?"+":""}${fmt((pts[hover][1]-prev)/prev*100)}%）`:"");
+  }
+}
+function renderMarket(){
+  const el=$("#marketStrip");if(!el)return;
+  const m=(DATA&&DATA.market)||{};
+  const w=DATA?(DATA.watchlist||[]).find(x=>x.code==="大盤"):null;
+  const taiex=m.taiex||(w?{value:w.price,change:w.change,
+    changePct:w.changePct,date:w.date}:null);
+  const lim=(DATA&&DATA.sections&&DATA.sections.limit)||{};
+  const limitUp=m.limitUp??lim.leftTotal,limitDown=m.limitDown??lim.rightTotal;
+  const dstr=d=>d?String(d).slice(5).replace("-","/"):"";
+  const idxCard=(title,x,click)=>`<div class="mcard${click?" click":""}"${click?` onclick="${click}"`:""}>
+    <div class="mlab">${title}${x&&x.date?` <span class="mut">${dstr(x.date)}</span>`:""}</div>
+    <div class="mval">${x?fmt(x.value):"—"}</div>
+    <div class="${x?cls(x.change):"mut"}">${x?`${arrow(x.change)} ${x.change>0?"+":""}${fmt(x.change)} (${x.changePct>0?"+":""}${fmt(x.changePct)}%)`:"暫無資料"}</div></div>`;
+  const yiCard=(title,x,valKey,sub,click)=>`<div class="mcard click" onclick="${click}">
+    <div class="mlab">${title}${x&&x.date?` <span class="mut">${dstr(x.date)}</span>`:""}</div>
+    <div class="mval ${x?cls(x[valKey]):""}">${x?`${x[valKey]>0&&valKey!=="totalYi"?"+":""}${fmt(x[valKey],0)}<span class="munit">億</span>`:"—"}</div>
+    <div class="small">${x?sub:"暫無資料"}</div></div>`;
+  const intra=m.intraday;
+  MKT_INTRA=(intra&&intra.points&&intra.points.length>1)?intra:null;
+  const intraLast=MKT_INTRA?MKT_INTRA.points[MKT_INTRA.points.length-1]:null;
+  el.innerHTML=`
+   ${idxCard("加權指數",taiex,w&&w.bars&&w.bars.length?"openIndexDetail()":null)}
+   <div class="mcard wide${w&&w.bars&&w.bars.length?" click":""}"${w&&w.bars&&w.bars.length?` onclick="openIndexDetail()"`:""}>
+     <div class="row"><span class="mlab">大盤當日走勢${intra?` <span class="mut">${dstr(intra.date)}</span>`:""}</span>
+     <span class="small" id="mktIntraInfo">${intraLast?`${intraLast[0]}　${fmt(intraLast[1])}`:"暫無資料"}</span></div>
+     ${MKT_INTRA?`<canvas id="mktIntra" style="height:92px"></canvas>`:`<div class="small" style="padding:26px 0">當日走勢暫無資料</div>`}
+   </div>
+   ${idxCard("櫃買指數",m.otcIndex,null)}
+   ${yiCard("成交金額",m.amount,"totalYi","上市＋上櫃","mktTab('volume')")}
+   <div class="mcard click" onclick="mktTab('limit')">
+     <div class="mlab">漲停／跌停${m.date?` <span class="mut">${dstr(m.date)}</span>`:""}</div>
+     <div class="mval"><span class="up">${limitUp??"—"}</span><span class="mut">／</span><span class="dn">${limitDown??"—"}</span></div>
+     <div class="small">上市＋上櫃個股</div></div>
+   ${yiCard("三大法人合計",m.inst,"totalYi","買賣超・15:30更新","mktTab('inst')")}
+   ${yiCard("融資增減",m.margin,"deltaYi","融資金額・21:30更新","mktTab('margin')")}`;
+  if(MKT_INTRA){
+    drawIntraday(null);
+    const cv=$("#mktIntra");
+    const pick=e=>{const r=cv.getBoundingClientRect();
+      const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+      const padR=59; // half of canvas padR (2x backing store)
+      const i=Math.round(x/Math.max(1,r.width-padR)*(MKT_INTRA.points.length-1));
+      drawIntraday(Math.max(0,Math.min(MKT_INTRA.points.length-1,i)));};
+    cv.addEventListener("mousemove",pick);
+    cv.addEventListener("touchmove",pick,{passive:true});
+    cv.addEventListener("mouseleave",()=>drawIntraday(null));
+  }
+}
+let mktResizeT=null;
+window.addEventListener("resize",()=>{clearTimeout(mktResizeT);
+  mktResizeT=setTimeout(()=>drawIntraday(null),150);});
 fetch("gooaye.json").then(r=>r.json()).then(d=>{GOO=d;if(page==="gooaye")render();})
   .catch(e=>{if(page==="gooaye")$("#gooaye").innerHTML=`<div class="panel">股癌資料載入失敗：${esc(e.message)}</div>`;});
 fetch("data.json").then(r=>r.json()).then(d=>{
   DATA=d;
   const gen=d.generatedAt?new Date(d.generatedAt):null;
   $("#genAt").textContent=gen?`資料更新：${gen.toLocaleString("zh-TW",{hour12:false})}（台北時間）`:"";
-  render();
+  renderMarket();render();
 }).catch(e=>{if(page==="tw")$("#view").innerHTML=`<div class="panel">資料載入失敗：${esc(e.message)}</div>`;});
 </script>
 </body>
