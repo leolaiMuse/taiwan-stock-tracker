@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(HERE, "data.json")
 GOOAYE_PATH = os.path.join(HERE, "gooaye.json")
 SEARCH_PATH = os.path.join(HERE, "search.json")
+CHIPS_PATH = os.path.join(HERE, "chips.json")
 TPE = timezone(timedelta(hours=8))
 UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 
@@ -1072,6 +1073,237 @@ def enrich_events(details, old_details):
           f"(fresh codes {len(fresh)})")
 
 
+
+# ---------------------------------------------------------- 籌碼摘要
+def _margin_snapshot(iso):
+    """{code: margin dict} for one date, TWSE + TPEx official."""
+    out = {}
+    dc = iso.replace("-", "")
+    try:
+        d = fetch_json("https://www.twse.com.tw/exchangeReport/MI_MARGN"
+                       f"?response=json&date={dc}&selectType=ALL")
+        if d.get("stat") == "OK":
+            for table in d.get("tables", []):
+                fields = table.get("fields") or []
+                if "代號" not in fields or fields.count("今日餘額") < 2:
+                    continue
+                idx = {f: i for i, f in enumerate(fields)}
+                today = [i for i, f in enumerate(fields) if f == "今日餘額"]
+                limits = [i for i, f in enumerate(fields)
+                          if "限額" in f]
+                for r in table.get("data", []):
+                    bal, short = num(r[today[0]]), num(r[today[1]])
+                    lim = num(r[limits[0]]) if limits else None
+                    if bal is None:
+                        continue
+                    out[str(r[idx["代號"]]).strip()] = {
+                        "date": iso, "balanceLots": round(bal),
+                        "limitLots": round(lim) if lim else None,
+                        "usePct": round(bal / lim * 100, 2) if lim else None,
+                        "shortBalanceLots": round(short)
+                        if short is not None else None,
+                        "shortRatioPct": round(short / bal * 100, 2)
+                        if short is not None and bal else None}
+    except Exception as e:
+        print(f"chips TWSE margin {iso} failed:", e, file=sys.stderr)
+    try:
+        d = fetch_json("https://www.tpex.org.tw/web/stock/margin_trading/"
+                       "margin_balance/margin_bal_result.php?l=zh-tw&o=json&d="
+                       + _roc_slash(iso))
+        for table in d.get("tables", []):
+            fields = table.get("fields") or []
+            if "資餘額" not in fields:
+                continue
+            idx = {f: i for i, f in enumerate(fields)}
+            for r in table.get("data", []):
+                code = str(r[0]).strip()
+                if code in out:
+                    continue
+                bal = num(r[idx["資餘額"]])
+                if bal is None:
+                    continue
+                lim = num(r[idx["資限額"]]) if "資限額" in idx else None
+                short = num(r[idx["券餘額"]]) if "券餘額" in idx else None
+                use = num(r[idx["資使用率(%)"]]) \
+                    if "資使用率(%)" in idx else None
+                out[code] = {
+                    "date": iso, "balanceLots": round(bal),
+                    "limitLots": round(lim) if lim else None,
+                    "usePct": round(use, 2) if use is not None else
+                    (round(bal / lim * 100, 2) if lim else None),
+                    "shortBalanceLots": round(short)
+                    if short is not None else None,
+                    "shortRatioPct": round(short / bal * 100, 2)
+                    if short is not None and bal else None}
+    except Exception as e:
+        print(f"chips TPEx margin {iso} failed:", e, file=sys.stderr)
+    return out
+
+
+def _tdcc_big_holders():
+    """{code: {date, bigHolderPct}} from TDCC 集保戶股權分散表 CSV.
+
+    Tier 15 = holders of 1,000,001+ shares (>1,000張, 千張大戶);
+    pct is 占集保庫存數比例%. Only the latest week is published, so
+    week-over-week change is accumulated across runs by the caller.
+    """
+    import csv
+    import io
+    req = urllib.request.Request(
+        "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5", headers=UA)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        text = r.read().decode("utf-8-sig", "replace")
+    out = {}
+    for row in csv.DictReader(io.StringIO(text)):
+        if str(row.get("持股分級", "")).strip() != "15":
+            continue
+        code = str(row.get("證券代號", "")).strip()
+        pct = num(row.get("占集保庫存數比例%"))
+        raw = str(row.get("資料日期", "")).strip()
+        date = (f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
+                if len(raw) == 8 and raw.isdigit() else roc_to_iso(raw))
+        if code and pct is not None and date:
+            out[code] = {"date": date, "bigHolderPct": round(pct, 2)}
+    return out
+
+
+def enrich_chips(details, old_details):
+    """籌碼摘要 per stock: 三大法人近5日買賣超累計、融資使用率/券資比、
+    千張大戶持股比例. Embedded into detail stocks and also written to
+    chips.json for every listed/OTC stock (lazy-loaded by search).
+    Sources are all-market official feeds, so coverage is not limited
+    to detail stocks. Failures keep previous values, never fabricate.
+    """
+    # Trading dates from detail bars (fallback: recent weekdays).
+    dates = sorted({b[0] for d in details.values()
+                    for b in (d.get("bars") or [])})
+    if not dates:
+        day, dates = datetime.now(TPE), []
+        while len(dates) < 8:
+            if day.weekday() < 5:
+                dates.append(day.strftime("%Y-%m-%d"))
+            day -= timedelta(days=1)
+        dates.reverse()
+    recent = dates[-8:]
+
+    # Institutional net lots for recent days (all-market per day).
+    from concurrent.futures import ThreadPoolExecutor
+
+    def inst_one(iso):
+        dc = iso.replace("-", "")
+        merged = {}
+        for fn, arg in ((_twse_inst_day, dc), (_tpex_inst_day, iso)):
+            for attempt in range(3):
+                try:
+                    for code, v in fn(arg).items():
+                        merged.setdefault(code, v)
+                    break
+                except Exception as e:
+                    if attempt == 2:
+                        print(f"chips inst {iso} {fn.__name__} failed:", e,
+                              file=sys.stderr)
+                    else:
+                        time.sleep(2)
+        return iso, merged
+
+    inst_days = {}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for iso, merged in ex.map(inst_one, recent):
+            if merged:
+                inst_days[iso] = merged
+
+    # Margin snapshot: latest date with data, per-source fallback.
+    margin = {}
+    for iso in reversed(recent[-4:]):
+        for code, v in _margin_snapshot(iso).items():
+            margin.setdefault(code, v)
+        if len(margin) > 1500:
+            break
+
+    try:
+        tdcc = _tdcc_big_holders()
+    except Exception as e:
+        print("chips TDCC failed:", e, file=sys.stderr)
+        tdcc = {}
+
+    # Previous chips (for TDCC week change + failure fallback).
+    old_chips = {}
+    try:
+        with open(CHIPS_PATH, encoding="utf-8") as f:
+            old_chips = json.load(f).get("stocks", {})
+    except Exception:
+        pass
+    for code, d in old_details.items():
+        if d.get("chips"):
+            old_chips.setdefault(code, d["chips"])
+
+    codes = set(margin) | set(tdcc) | set(details)
+    for merged in inst_days.values():
+        codes |= set(merged)
+    codes = {c for c in codes if len(c) == 4 and c.isdigit()}
+    try:  # keep chips.json to the searchable universe (+ details)
+        with open(SEARCH_PATH, encoding="utf-8") as f:
+            universe = {r[0] for r in json.load(f).get("stocks", [])}
+        if universe:
+            codes &= universe | set(details)
+    except Exception:
+        pass
+
+    stocks = {}
+    for code in sorted(codes):
+        recs = [(iso, inst_days[iso][code]) for iso in sorted(inst_days)
+                if code in inst_days[iso]][-5:]
+        inst5 = None
+        if recs:
+            f = sum(v[0] for _, v in recs)
+            t = sum(v[1] for _, v in recs)
+            dl = sum(v[2] for _, v in recs)
+            inst5 = {"foreign": round(f), "trust": round(t),
+                     "dealer": round(dl), "total": round(f + t + dl),
+                     "from": recs[0][0], "to": recs[-1][0],
+                     "days": len(recs)}
+        td = tdcc.get(code)
+        if td:
+            prev = (old_chips.get(code) or {}).get("tdcc") or {}
+            if prev.get("date") and prev["date"] < td["date"] \
+                    and prev.get("bigHolderPct") is not None:
+                td = {**td, "prevDate": prev["date"],
+                      "prevPct": prev["bigHolderPct"],
+                      "changePctPt": round(
+                          td["bigHolderPct"] - prev["bigHolderPct"], 2)}
+            elif prev.get("date") == td["date"]:
+                td = {**td, **{k: prev[k] for k in
+                               ("prevDate", "prevPct", "changePctPt")
+                               if k in prev}}
+        entry = {"inst5": inst5, "margin": margin.get(code), "tdcc": td}
+        if not any(entry.values()):
+            entry = old_chips.get(code)
+            if not entry:
+                continue
+        else:
+            # Fill any missing piece from previous run.
+            old_e = old_chips.get(code) or {}
+            for k in entry:
+                if entry[k] is None and old_e.get(k):
+                    entry[k] = old_e[k]
+        stocks[code] = entry
+
+    with open(CHIPS_PATH, "w", encoding="utf-8") as f:
+        json.dump({"generatedAt": datetime.now(TPE).isoformat(),
+                   "stocks": stocks}, f, ensure_ascii=False,
+                   separators=(",", ":"))
+    n_inst = sum(1 for v in stocks.values() if v.get("inst5"))
+    n_mg = sum(1 for v in stocks.values() if v.get("margin"))
+    n_td = sum(1 for v in stocks.values() if v.get("tdcc"))
+    det = [c for c in details if c in stocks]
+    for code in det:
+        details[code]["chips"] = stocks[code]
+    print(f"chips: {len(stocks)} stocks (inst5 {n_inst}, margin {n_mg}, "
+          f"tdcc {n_td}); embedded in {len(det)}/{len(details)} details; "
+          f"inst days {sorted(inst_days)}")
+    return stocks
+
+
 # -------------------------------------------------------------------- main
 # ------------------------------------------------------------------ search
 def _shard_path(digit):
@@ -1364,6 +1596,10 @@ def main():
             enrich_events(details, old.get("details", {}))
         except Exception as e:
             print("events failed:", e, file=sys.stderr)
+        try:
+            enrich_chips(details, old.get("details", {}))
+        except Exception as e:
+            print("chips failed:", e, file=sys.stderr)
     if rows:
         try:
             build_search(rows, date)
