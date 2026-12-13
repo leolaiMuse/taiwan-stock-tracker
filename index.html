@@ -1158,6 +1158,7 @@ function renderNsf(){
   if(!NSF){el.innerHTML=`<div class="panel">國安基金追蹤資料載入中…</div>`;return;}
   const st=NSF.status||{}, pct=Math.min(100,(st.mediaDeployedYi||0)/(st.quotaYi||5000)*100);
   const est=NSF.estimate;
+  const dayTop=(title,rows)=>`<div><b>${title}</b><table style="min-width:0;margin-top:6px"><tr><th>名次</th><th>股票</th><th>張數</th><th>金額（億）</th></tr>${(rows||[]).map((r,i)=>`<tr><td>${r.rank||i+1}</td><td>${esc(r.name)} <span class="code">${esc(r.code)}</span></td><td class="${cls(r.lots)}">${r.lots>0?"+":""}${fmt(r.lots,0)}</td><td class="${cls(r.amountYi)}">${r.amountYi>0?"+":""}${fmt(r.amountYi,2)}</td></tr>`).join("")||`<tr><td colspan="4">無資料</td></tr>`}</table></div>`;
   const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>八大行庫推估持股（僅供參考）</h2>
     <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。</div>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0">
@@ -1168,8 +1169,9 @@ function renderNsf(){
     </div>
     <div class="small">共 ${fmt(est.holdingsCount,0)} 檔推估持股，逐檔買進／賣出明細見下方「這次進場以來推估八大行庫進出」。</div>
     <h2 style="margin-top:16px">每日八大行庫進出（前10名彙總來源）</h2>
-    <div class="tblwrap"><table><tr><th>日期</th><th>合計買賣超（億）</th><th>買超第一名</th><th>賣超第一名</th></tr>
-    ${(est.daily||[]).slice().reverse().map(d=>`<tr><td>${esc(d.date)}</td><td class="${cls(d.totalYi)}">${d.totalYi>0?"+":""}${fmt(d.totalYi,1)}</td><td>${d.topBuy?esc(d.topBuy.name)+" "+esc(d.topBuy.code)+" +"+fmt(d.topBuy.amountYi,1)+" 億":"—"}</td><td>${d.topSell?esc(d.topSell.name)+" "+esc(d.topSell.code)+" "+fmt(d.topSell.amountYi,1)+" 億":"—"}</td></tr>`).join("")}
+    <div class="small">點「明細」看當天買超前10名與賣超前10名。</div>
+    <div class="tblwrap"><table><tr><th>日期</th><th>合計買賣超（億）</th><th>買超第一名</th><th>賣超第一名</th><th></th></tr>
+    ${(est.daily||[]).slice().reverse().map(d=>`<tr><td>${esc(d.date)}</td><td class="${cls(d.totalYi)}">${d.totalYi>0?"+":""}${fmt(d.totalYi,1)}</td><td>${d.topBuy?esc(d.topBuy.name)+" "+esc(d.topBuy.code)+" +"+fmt(d.topBuy.amountYi,1)+" 億":"—"}</td><td>${d.topSell?esc(d.topSell.name)+" "+esc(d.topSell.code)+" "+fmt(d.topSell.amountYi,1)+" 億":"—"}</td><td><button class="fbtn" aria-expanded="false" onclick="const r=this.closest('tr').nextElementSibling,open=r.style.display==='none';r.style.display=open?'':'none';this.textContent=open?'收起':'明細';this.setAttribute('aria-expanded',open)">明細</button></td></tr><tr style="display:none"><td colspan="5" style="text-align:left"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">${dayTop("買超前10名",d.buys)}${dayTop("賣超前10名",d.sells)}</div></td></tr>`).join("")}
     </table></div></div>`
    :"";
   const evTxt=e=>`<div style="margin:4px 0"><span class="tag ${e.side==="buy"?"st-bull":"st-bear"}">${e.side==="buy"?"買進":"賣出"}</span> ${esc(e.date)}　${fmt(e.lots,0)} 張・${fmt(e.amountYi,2)} 億${e.price?`（均價約 ${fmt(e.price)}）`:""}${e.realizedYi!=null?`・已實現 <span class="${cls(e.realizedYi)}">${e.realizedYi>0?"+":""}${fmt(e.realizedYi,3)} 億</span>`:""}${e.uncoveredLots?`・其中 ${fmt(e.uncoveredLots,0)} 張超過推估庫存，視為原有持股不計損益`:""}</div>`;

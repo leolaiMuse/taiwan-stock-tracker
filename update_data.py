@@ -2199,11 +2199,20 @@ def build_nsf_estimate(details):
             h["events"].append(ev)
         b = day.get("buys") or [None]
         s = day.get("sells") or [None]
+
+        def top_rows(rows):
+            return [{"rank": i + 1, "code": r[0], "name": r[1],
+                     "lots": round(r[2]),
+                     "amountYi": round(r[3] / 10000, 2)}
+                    for i, r in enumerate(rows or [])]
+
         daily.append({"date": day["date"], "totalYi": day.get("totalYi"),
                       "topBuy": ({"code": b[0][0], "name": b[0][1],
                                   "amountYi": round(b[0][3] / 10000, 2)} if b[0] else None),
                       "topSell": ({"code": s[0][0], "name": s[0][1],
-                                   "amountYi": round(s[0][3] / 10000, 2)} if s[0] else None)})
+                                   "amountYi": round(s[0][3] / 10000, 2)} if s[0] else None),
+                      "buys": top_rows(day.get("buys")),
+                      "sells": top_rows(day.get("sells"))})
     rows = [h for h in hold.values() if h["lots"] > 0]
     rows.sort(key=lambda h: -h["costWan"])
     etf_prices = seed.get("etfPrices") or {}
