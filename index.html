@@ -422,14 +422,14 @@ function rangeN(){
 function yearLineN(){return chartPeriod==="week"?52:chartPeriod==="month"?12:240;}
 // Visible-window state for pan/zoom, in chartBars() index space.
 // start=null means "default window" (last rangeN bars).
-let viewStart=null,viewCount=null,viewHover=null;
+let viewStart=null,viewCount=null,viewHover=null,hoverActive=false;
 function viewWindow(total){
   const count=Math.max(1,Math.min(Math.round(viewCount==null?rangeN():viewCount),total));
   let start=viewStart==null?total-count:Math.round(viewStart);
   start=Math.max(0,Math.min(start,total-count));
   return {start,count};
 }
-function resetView(){viewStart=null;viewCount=null;viewHover=null;}
+function resetView(){viewStart=null;viewCount=null;viewHover=null;hoverActive=false;}
 function unfilledGaps(barsAll){
   // Only gaps not yet filled by any later bar (full history of this period).
   // Gap-up: low>prev high, filled when a later low<=prev high (gap bottom).
@@ -533,6 +533,27 @@ function drawChartBase(barsAll,hover){
     ctx.fillStyle="#fff";ctx.textAlign="center";
     ctx.fillText(label,x,y+24);
   });
+  // Hover-only gap zone band: shown only while crosshair is on that gap bar.
+  const hoverGap=(hoverActive&&indShow.gap)?gapMap.get(base+hover):null;
+  if(hoverGap){
+    const gLo=Math.min(hoverGap[1],hoverGap[2]),gHi=Math.max(hoverGap[1],hoverGap[2]);
+    const yTop=Math.max(padT,Math.min(padT+chartH,Y(gHi)));
+    const yBot=Math.max(padT,Math.min(padT+chartH,Y(gLo)));
+    ctx.fillStyle=hoverGap[0]>0?"rgba(255,77,79,.20)":"rgba(32,201,151,.20)";
+    ctx.fillRect(padL,yTop,W-padL-padR,Math.max(yBot-yTop,2));
+    ctx.strokeStyle=hoverGap[0]>0?"rgba(255,77,79,.95)":"rgba(32,201,151,.95)";
+    ctx.lineWidth=2;ctx.setLineDash([10,6]);
+    [yTop,yBot].forEach(yy=>{ctx.beginPath();ctx.moveTo(padL,yy);ctx.lineTo(W-padR,yy);ctx.stroke();});
+    ctx.setLineDash([]);
+    ctx.font="bold 24px sans-serif";ctx.textAlign="left";
+    [[gHi,yTop],[gLo,yBot]].forEach(([v,yy])=>{
+      const t=fmt(v),tw=ctx.measureText(t).width+18;
+      const ly=Math.max(padT+16,Math.min(padT+chartH-16,yy));
+      ctx.fillStyle=hoverGap[0]>0?"rgba(160,25,25,.92)":"rgba(6,95,70,.92)";
+      ctx.fillRect(W-padR-tw-6,ly-17,tw,34);
+      ctx.fillStyle="#fff";ctx.fillText(t,W-padR-tw+3,ly+8);
+    });
+  }
   ctx.textAlign="left";ctx.fillStyle="#9ea3af";ctx.font="20px sans-serif";
   if(evs.some(ev=>evIdx(ev)>=0))ctx.fillText("事件",padL,34);
   const ih=bars.reduce((a,b,i)=>b[2]>bars[a][2]?i:a,0);
@@ -672,16 +693,17 @@ function drawChart(barsAll){
         viewCount=drag.count;
         viewStart=drag.start-dx/(plotW/drag.count);
         clampView();
-        viewHover=idxAt(e.clientX).idx;
+        viewHover=idxAt(e.clientX).idx;hoverActive=true;
         redrawChart();
         return;
       }
     }
     // plain hover (mouse) or one-finger touch: crosshair only
-    viewHover=idxAt(e.clientX).idx;
+    viewHover=idxAt(e.clientX).idx;hoverActive=true;
     redrawChart();
   };
   const endPointer=e=>{
+    if(e.pointerType!=="mouse"){hoverActive=false;redrawChart();}
     pointers.delete(e.pointerId);
     if(pointers.size<2)pinch=null;
     if(pointers.size===0)drag=null;
@@ -689,11 +711,11 @@ function drawChart(barsAll){
   cv.onpointerup=endPointer;
   cv.onpointercancel=endPointer;
   cv.addEventListener("wheel",e=>{
-    e.preventDefault();
+    e.preventDefault();hoverActive=true;
     zoomAt(e.clientX,Math.exp(e.deltaY*0.0012));
   },{passive:false});
   cv.onmouseleave=()=>{
-    if(!drag||!drag.moved){viewHover=null;redrawChart();}
+    if(!drag||!drag.moved){viewHover=null;hoverActive=false;redrawChart();}
   };
 }
 let searchDetail=null;
