@@ -56,8 +56,8 @@ tr.click{cursor:pointer}tr.click:hover{background:#262833}
 .indgrid input{width:17px;height:17px;accent-color:#f59e0b;cursor:pointer}
 .indgrid i{display:inline-block;width:16px;height:3px;border-radius:2px;flex:0 0 auto}
 .indgrid .dot{width:11px;height:11px;border-radius:50%}
-.kbar{align-items:flex-end;gap:10px;flex-wrap:wrap}
-.kinfo{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;align-content:flex-start;height:58px;min-height:58px;max-height:58px;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain;margin:8px 0 2px;padding-right:4px;font-size:15px;line-height:1.5;color:#d7dae2}
+.kbar{align-items:stretch;gap:6px 10px;flex-wrap:wrap}.kbar .kinfo{flex:1 1 100%!important}.kbar .range{margin-left:auto}
+.kinfo{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;align-content:flex-start;height:82px;min-height:82px;max-height:82px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;margin:8px 0 2px;padding-right:4px;font-size:15px;line-height:1.5;color:#d7dae2}
 .kinfo>*{flex:0 0 auto;white-space:nowrap}.kinfo .tag{white-space:normal}
 .kinfo b{color:#fff;font-size:16px}
 .period-note{height:21px;min-height:21px;max-height:21px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:21px}
@@ -94,8 +94,8 @@ canvas:active{cursor:grabbing}
 .tag.st-neu{border-color:#8a8f9c;color:#cfd3dc;background:#262833}
 .tag.st-men{border-color:#5b5f6e;color:var(--mut)}
 footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
-@media(max-width:1000px){.kinfo{height:84px;min-height:84px;max-height:84px}}
-@media(max-width:760px){.search{flex-basis:100%;max-width:none;margin-left:0}.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}.kinfo{height:92px;min-height:92px;max-height:92px;gap:4px 12px;font-size:14px;line-height:1.45}.period-note{height:42px;min-height:42px;max-height:42px;white-space:normal;font-size:12.5px;line-height:21px}}
+@media(max-width:1000px){.kinfo{height:110px;min-height:110px;max-height:110px}}
+@media(max-width:760px){.search{flex-basis:100%;max-width:none;margin-left:0}.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}.kinfo{height:146px;min-height:146px;max-height:146px;gap:4px 12px;font-size:14px;line-height:1.45}.period-note{height:42px;min-height:42px;max-height:42px;white-space:normal;font-size:12.5px;line-height:21px}}
 </style>
 </head>
 <body>
