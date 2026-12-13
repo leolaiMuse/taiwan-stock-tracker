@@ -1065,7 +1065,7 @@ function openDetail(code){
          [["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i class="dot" style="background:${c}"></i>${t}</label>`).join("")}
        </div>
-       <div class="small" style="margin-top:8px">${code==="大盤"?"指數無法人成本/事件資料，K線與技術指標照常顯示。設定會記在這台裝置。":d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
+       <div class="small" style="margin-top:8px">${code==="大盤"?"指數無法人成本/事件資料，K線與技術指標照常顯示。設定會記在這台裝置。":d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告，及公開資訊觀測站申報資料彙總（重大訊息法說會／月營收／財報公告、月營收與季財報彙總出表；彙總出表日為交易所彙總公布日，非各公司在公開資訊觀測站的實際申報日，實際公告內容以公開資訊觀測站為準）。設定會記在這台裝置。"}</div>
      </details>
      <div class="row kbar"><div class="kinfo" id="kInfo" style="flex:1;min-width:220px"></div>
        ${periodRangeHtml()}</div>
@@ -1163,7 +1163,7 @@ function renderNsf(){
   const yiTd=v=>`<td class="${cls(v)}">${v==null?"—":(v>0?"+":"")+fmt(v,1)}</td>`;
   const dayTop=(title,rows)=>`<div><b>${title}</b><table style="min-width:0;margin-top:6px"><tr><th>名次</th><th>股票</th><th>張數</th><th>金額（億）</th></tr>${(rows||[]).map((r,i)=>`<tr><td>${r.rank||i+1}</td><td>${esc(r.name)} <span class="code">${esc(r.code)}</span></td><td class="${cls(r.lots)}">${r.lots>0?"+":""}${fmt(r.lots,0)}</td><td class="${cls(r.amountYi)}">${r.amountYi>0?"+":""}${fmt(r.amountYi,2)}</td></tr>`).join("")||`<tr><td colspan="4">無資料</td></tr>`}</table></div>`;
   const estHtml=est?`<div class="panel" style="margin-bottom:12px"><h2>八大行庫推估持股（僅供參考）</h2>
-    <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。每日更新時與玩股網八大官股排行交叉比對（玩股網以張數排名、本頁以金額排名）。</div>
+    <div class="note">${esc(NSF.estimateNote||"")}資料：${esc(est.source||"")}（${esc(est.from)}～${esc(est.to)}，共 ${fmt(est.daysCompiled,0)} 個交易日）。八大行庫累計買超 ${fmt(est.cumNetYi,1)} 億（含一般客戶與 ETF，不等於國安基金動用金額；媒體估計國安基金約 2,000 億）。每日更新時與玩股網八大官股排行交叉比對（玩股網以張數排名、本頁以金額排名）；個股公告（月營收、財報、法說會、重大訊息）以公開資訊觀測站申報資料為參考來源。</div>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0">
       <span class="tag st-men">推估成本 ${fmt(est.costYi,1)} 億</span>
       <span class="tag st-men">前30檔市值 ${fmt(est.marketYi,1)} 億</span>

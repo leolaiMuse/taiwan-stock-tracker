@@ -58,9 +58,24 @@ WATCHLIST = [
 
 
 def fetch_json(url, timeout=30):
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    # TWSE openapi occasionally truncates large payloads
+    # (IncompleteRead); retry a few times before giving up.
+    last = None
+    for attempt in range(3):
+        try:
+            headers = dict(UA, **{"Accept-Encoding": "gzip"})
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":
+                    import gzip
+                    body = gzip.decompress(body)
+                return json.loads(body.decode("utf-8", "replace"))
+        except Exception as e:
+            last = e
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    raise last
 
 
 def num(s):
@@ -1403,11 +1418,19 @@ def fetch_events():
 
     exdiv: TWSE TWT48U_ALL + TPEx ex-rights/dividend forecast (upcoming).
     disposition: TWSE punish + TPEx disposal (current periods).
-    conf: 法人說明會 announcements filtered from daily 重大訊息
-    (t187ap04_L / mopsfin_t187ap04_O); only the latest day is
-    published, so history accumulates across runs via merge.
-    Monthly-revenue / quarterly-report announcement dates have no
-    reliable free per-company bulk source; not fabricated.
+    conf/revenue/quarter: filtered from daily 重大訊息
+    (t187ap04_L / mopsfin_t187ap04_O, MOPS filings republished by
+    TWSE/TPEx openapi); only the latest day is published, so history
+    accumulates across runs via merge.
+    revenue/quarter fallback: monthly-revenue summary
+    (t187ap05_L / mopsfin_t187ap05_O) and income-statement summary
+    (t187ap06_* industry formats) carry only the latest period and
+    an 出表日期 (summary generation date, NOT each company's filing
+    date on MOPS). Markers use that date, labelled 彙總出表, and
+    enrich_events keeps the earliest date seen per period, so each
+    new month/quarter is pinned near its first summary release.
+    MOPS itself (mops.twse.com.tw) has per-company filing dates but
+    no bulk API and blocks heavy automated querying; not scraped.
     """
     events = {}
 
@@ -1457,12 +1480,71 @@ def fetch_events():
         try:
             for r in fetch_json(url):
                 subj = str(r.get(subj_key, ""))
+                code = str(r.get(code_key, "")).strip()
+                date = roc_to_iso(r.get("發言日期", ""))
                 if "法人說明會" in subj or "法說會" in subj:
-                    add(str(r.get(code_key, "")).strip(),
-                        roc_to_iso(r.get("發言日期", "")), "conf",
-                        "法說會公告")
+                    add(code, date, "conf", "法說會公告")
+                elif ("營業收入" in subj or "月營收" in subj) and \
+                        "公告" in subj:
+                    add(code, date, "revenue", "月營收公告（重大訊息）")
+                elif ("財務報告" in subj or "財報" in subj) and \
+                        ("董事會" in subj or "通過" in subj or
+                         "公告" in subj):
+                    add(code, date, "quarter", "季財報公告（重大訊息）")
         except Exception as e:
             print("events conf failed:", url, e, file=sys.stderr)
+    # Monthly revenue summary (latest month only, 出表日期=summary date)
+    for url in ("https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
+                "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"):
+        try:
+            for r in fetch_json(url):
+                ym = str(r.get("資料年月", "")).strip()
+                date = roc_to_iso(r.get("出表日期", ""))
+                if len(ym) == 5 and ym.isdigit() and date:
+                    # Only pin near the filing window (deadline: 10th
+                    # of next month); a stale snapshot date would
+                    # misplace the marker.
+                    y, m = int(ym[:3]) + 1911, int(ym[3:])
+                    deadline = datetime(y + (m == 12), m % 12 + 1, 10)
+                    if abs((datetime.fromisoformat(date) -
+                            deadline).days) <= 10:
+                        add(str(r.get("公司代號", "")).strip(), date,
+                            "revenue",
+                            f"{y}-{ym[3:]}月營收公告（彙總出表）")
+        except Exception as e:
+            print("events revenue failed:", url, e, file=sys.stderr)
+    # Quarterly income-statement summaries by industry format
+    for suffix in ("ci", "basi", "fh", "ins", "bd", "mim"):
+        for url in (
+                f"https://openapi.twse.com.tw/v1/opendata/"
+                f"t187ap06_L_{suffix}",
+                f"https://www.tpex.org.tw/openapi/v1/"
+                f"mopsfin_t187ap06_O_{suffix}"):
+            try:
+                for r in fetch_json(url):
+                    code = str(r.get("公司代號") or
+                               r.get("SecuritiesCompanyCode") or ""
+                               ).strip()
+                    year = str(r.get("年度") or r.get("Year") or ""
+                               ).strip()
+                    season = str(r.get("季別") or r.get("Season") or ""
+                                 ).strip()
+                    date = roc_to_iso(r.get("出表日期") or
+                                      r.get("Date") or "")
+                    if code and year.isdigit() and season.isdigit() \
+                            and date:
+                        # Filing deadlines Q1 5/15, Q2 8/14, Q3 11/14,
+                        # Q4 next 3/31; only pin snapshots near then.
+                        y = int(year) + 1911
+                        dl = {1: (y, 5, 15), 2: (y, 8, 14),
+                              3: (y, 11, 14), 4: (y + 1, 3, 31)}
+                        deadline = datetime(*dl[int(season)])
+                        if abs((datetime.fromisoformat(date) -
+                                deadline).days) <= 14:
+                            add(code, date, "quarter",
+                                f"{y}Q{season}財報公告（彙總出表）")
+            except Exception as e:
+                print("events quarter failed:", url, e, file=sys.stderr)
     return events
 
 
@@ -1475,8 +1557,18 @@ def enrich_events(details, old_details):
         merged = {}
         for ev in (old_details.get(code, {}).get("events") or []) + \
                 fresh.get(code, []):
-            if ev.get("date", "") >= cutoff:
-                merged[(ev["date"], ev["type"])] = ev
+            if ev.get("date", "") < cutoff:
+                continue
+            # Revenue/quarter summary markers: one per period label,
+            # keep the earliest 出表日期 seen (file regenerates daily).
+            if ev["type"] in ("revenue", "quarter") and \
+                    "彙總出表" in ev.get("label", ""):
+                key = (ev["type"], ev["label"])
+                if key not in merged or \
+                        ev["date"] < merged[key]["date"]:
+                    merged[key] = ev
+            else:
+                merged[(ev["date"], ev["type"], ev.get("label", ""))] = ev
         if merged:
             d["events"] = sorted(merged.values(), key=lambda e: e["date"])
             n += len(d["events"])
