@@ -52,7 +52,15 @@ canvas{width:100%;height:auto;display:block}
 .news li{margin:10px 0;line-height:1.5}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.chip{background:#2a2438;border:1px solid #4a3f6b;color:#d6c6ff;border-radius:999px;padding:3px 10px;font-size:13px;line-height:1.4}.score{display:inline-block;background:#3b2d5c;color:#e6dcff;border-radius:8px;padding:4px 10px;font-weight:700}
 .limit-up{background:#e03131;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}.limit-dn{background:#0ca678;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}
-.seg{display:flex;gap:0;margin:14px 16px 0;max-width:520px;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.topbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:14px 16px 0}
+.seg{display:flex;gap:0;flex:0 1 520px;min-width:280px;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.search{position:relative;flex:1 1 300px;max-width:560px;margin-left:auto}
+.search input{width:100%;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:13px 20px;font-size:16px;outline:none}
+.search input:focus{border-color:var(--pur)}
+.sdrop{display:none;position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.sdrop .sitem{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:11px 16px;cursor:pointer;font-size:15px}
+.sdrop .sitem:hover,.sdrop .sitem.on{background:#2a2438}
+.sdrop .smsg{padding:12px 16px;color:var(--mut);font-size:14px}
 .seg button{flex:1;background:var(--panel2);color:var(--txt);border:0;padding:13px 10px;font-size:17px;cursor:pointer}
 .seg button.on{background:var(--pur);color:#171321;font-weight:800}
 .fbtn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:15px;cursor:pointer}
@@ -62,7 +70,7 @@ canvas{width:100%;height:auto;display:block}
 .tag.st-neu{border-color:#8a8f9c;color:#cfd3dc;background:#262833}
 .tag.st-men{border-color:#5b5f6e;color:var(--mut)}
 footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
-@media(max-width:760px){.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}}
+@media(max-width:760px){.search{flex-basis:100%;max-width:none;margin-left:0}.pair{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:25px}.price{font-size:30px}}
 </style>
 </head>
 <body>
@@ -72,7 +80,11 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
   <div class="sub" id="genAt">載入中…</div>
   <div class="sub">平日盤後分批自動更新：14:10 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:30 三大法人買賣超　・　21:30 融資增減</div>
 </header>
+<div class="topbar">
 <div class="seg"><button id="segTw" onclick="setPage('tw')">台股分析</button><button id="segGoo" onclick="setPage('gooaye')">股癌追蹤</button></div>
+<div class="search"><input id="stockSearch" type="search" placeholder="輸入代號或股名查股票" autocomplete="off" aria-label="搜尋股票">
+<div id="searchDrop" class="sdrop"></div></div>
+</div>
 <nav id="tabs"></nav>
 <main>
   <section id="view"></section>
@@ -210,7 +222,7 @@ const EXTRAS={
   pullback:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
 };
 function render(){
-  gooDetail=null;gooUsSymbol=null;
+  gooDetail=null;gooUsSymbol=null;searchDetail=null;
   $("#segTw").className=page==="tw"?"on":"";
   $("#segGoo").className=page==="gooaye"?"on":"";
   $("#tabs").style.display=page==="tw"?"flex":"none";
@@ -395,10 +407,12 @@ function drawChart(barsAll){
   cv.ontouchmove=e=>{e.preventDefault();pick(e);};
   cv.onmouseleave=()=>drawChartBase(barsAll,Math.min(n0,barsAll.length)-1);
 }
+let searchDetail=null;
 function openDetail(code){
   detailCode=code;
-  const w=(DATA.watchlist||[]).find(x=>x.code===code);
-  const d=(DATA.details||{})[code]||w;
+  const w=DATA?(DATA.watchlist||[]).find(x=>x.code===code):null;
+  const d=(DATA&&(DATA.details||{})[code])||w||
+    (searchDetail&&searchDetail.code===code?searchDetail:null);
   if(!d){alert("此檔尚無明細資料");return;}
   const bars=d.bars||(w?w.bars:[]);
   const {ma,hist,ks,ds}=indicators(bars);const i=bars.length-1;
@@ -420,16 +434,16 @@ function openDetail(code){
      <div class="small">開${fmt(d.open)} 高${fmt(d.high)} 低${fmt(d.low)} 收${fmt(d.price)}
       　<span style="color:var(--blue)">5MA ${fmt(m5)}</span>　<span style="color:var(--yel)">20MA ${fmt(m20)}</span></div>
      <details class="indset" open>
-       <summary>指標設定（打勾顯示；主力／外資／投信／融資成本顯示於圖上方資訊列）</summary>
+       <summary>指標設定（打勾顯示${d.searchOnly?"":"；主力／外資／投信／融資成本顯示於圖上方資訊列"}）</summary>
        <div class="indgrid">
          <h4>MA：移動平均線</h4>
          ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${c}"></i>${t}</label>`).join("")}
-         <h4>事件標記（標在K線圖上方，不擋K線）</h4>
-         ${[["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
+         ${d.searchOnly?"":`<h4>事件標記（標在K線圖上方，不擋K線）</h4>`+
+         [["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i class="dot" style="background:${c}"></i>${t}</label>`).join("")}
        </div>
-       <div class="small" style="margin-top:8px">成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。</div>
+       <div class="small" style="margin-top:8px">${d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
      </details>
      <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
        <span class="range" style="flex:none">${[1,3,6].map(m=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${m}個月</button>`).join("")}</span></div>
@@ -443,14 +457,8 @@ function openDetail(code){
      ${sig.length?sig.map(s=>`<div style="margin:8px 0"><span class="tag">${s[0]} ${s[1]}</span>
        <span class="small">${s[2]}　${s[3]}</span></div>`).join("")
        :`<div class="small">近20日無明顯型態訊號</div>`}
-     <div class="boxes" style="margin-top:18px">
-       <div class="box"><span class="mut">開盤</span><br>${fmt(d.open)}</div>
-       <div class="box"><span class="mut">前收</span><br>${fmt(d.prevClose)}</div>
-       <div class="box"><span class="mut">今日高</span><br>${fmt(d.high)}</div>
-       <div class="box"><span class="mut">今日低</span><br>${fmt(d.low)}</div>
-     </div>
-     <h2 style="margin-top:20px">相關新聞</h2>
-     ${news.length?`<ul class="news">${news.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>
+     ${d.searchOnly?"":`<h2 style="margin-top:20px">相關新聞</h2>`}
+     ${d.searchOnly?"":news.length?`<ul class="news">${news.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>
        <div class="small">${esc(n.publisher||"")}　${esc((n.publishedAt||"").slice(0,16).replace("T"," "))}</div></li>`).join("")}</ul>`
        :`<div class="small">暫無相關新聞</div>`}
    </div>`;
@@ -577,18 +585,96 @@ function openUsDetail(c){
      ${sig.length?sig.map(x=>`<div style="margin:8px 0"><span class="tag">${x[0]} ${x[1]}</span>
        <span class="small">${x[2]}　${x[3]}</span></div>`).join("")
        :`<div class="small">近20日無明顯型態訊號</div>`}
-     <div class="boxes" style="margin-top:18px">
-       <div class="box"><span class="mut">開盤</span><br>${fmt(last[1])}</div>
-       <div class="box"><span class="mut">前收</span><br>${fmt(prev[4])}</div>
-       <div class="box"><span class="mut">今日高</span><br>${fmt(last[2])}</div>
-       <div class="box"><span class="mut">今日低</span><br>${fmt(last[3])}</div>
-     </div>
      ${mentionsHtml(c)}
      <div class="note">整理自節目內容、可能遺漏，僅供參考、非投資建議。</div>
    </div>`;
   window.scrollTo(0,0);
   curBars=bars;curDetail={market:"US",cost:{},events:[]};drawChart(bars);
 }
+
+// ------------------------------------------------------------- 股票搜尋
+let SEARCH=null, searchLoading=null, searchHits=[], searchActive=-1;
+const shardCache={};
+function loadSearch(){
+  if(SEARCH)return Promise.resolve(SEARCH);
+  if(!searchLoading)searchLoading=fetch("search.json").then(r=>{
+    if(!r.ok)throw new Error("search.json "+r.status);return r.json();
+  }).then(d=>{SEARCH=d.stocks||[];return SEARCH;})
+  .catch(e=>{searchLoading=null;throw e;});
+  return searchLoading;
+}
+function searchDrop(html){const el=$("#searchDrop");el.innerHTML=html;el.style.display=html?"block":"none";}
+function runSearch(q){
+  q=q.trim();
+  if(!q){searchHits=[];searchDrop("");return;}
+  if(!SEARCH){searchDrop(`<div class="smsg">載入股票清單…</div>`);
+    loadSearch().then(()=>runSearch($("#stockSearch").value))
+      .catch(()=>searchDrop(`<div class="smsg">股票清單載入失敗，請稍後再試</div>`));
+    return;}
+  const rank=s=>s[0]===q?0:s[0].startsWith(q)?1:s[1].startsWith(q)?2:
+    (s[0].includes(q)||s[1].includes(q))?3:-1;
+  searchHits=SEARCH.map(s=>[rank(s),s]).filter(x=>x[0]>=0)
+    .sort((a,b)=>a[0]-b[0]||a[1][0].localeCompare(b[1][0]))
+    .slice(0,10).map(x=>x[1]);
+  searchActive=searchHits.length?0:-1;
+  if(!searchHits.length){
+    searchDrop(`<div class="smsg">查無「${esc(q)}」，請確認代號或股名（上市／上櫃個股）</div>`);return;}
+  searchDrop(searchHits.map((s,i)=>`
+    <div class="sitem${i===searchActive?" on":""}" data-i="${i}"
+      onmousedown="event.preventDefault();pickSearch(${i})">
+      <span><b>${esc(s[1])}</b> <span class="mut">${esc(s[0])} ${esc(s[2])}</span></span>
+      <span class="${cls(s[4])}">${fmt(s[3])}　${s[4]>0?"+":""}${fmt(s[4])}%</span>
+    </div>`).join(""));
+}
+function pickSearch(i){
+  const s=searchHits[i];if(!s)return;
+  $("#stockSearch").value=`${s[0]} ${s[1]}`;searchDrop("");
+  openSearchStock(s);
+}
+async function openSearchStock(s){
+  const [code,name,market,close,changePct]=s;
+  gooDetail=null;gooUsSymbol=null;
+  if(DATA&&(DATA.details||{})[code]){searchDetail=null;openDetail(code);return;}
+  try{
+    const digit=code[0];
+    if(!shardCache[digit]){
+      const r=await fetch(`search-bars-${digit}.json`);
+      if(!r.ok)throw new Error("bars "+r.status);
+      shardCache[digit]=await r.json();
+    }
+    const shard=shardCache[digit];
+    const bars=(shard.bars[code]||[]).map((b,i)=>b?[shard.dates[i],...b]:null)
+      .filter(Boolean);
+    if(bars.length<2)throw new Error("no bars");
+    const last=bars[bars.length-1],prev=bars[bars.length-2];
+    searchDetail={code,name,market,price:close,open:last[1],high:last[2],
+      low:last[3],prevClose:prev[4],
+      change:Math.round((close-prev[4])*100)/100,changePct,
+      date:last[0],bars,news:[],searchOnly:true};
+    openDetail(code);
+  }catch(e){
+    searchDrop(`<div class="smsg">「${esc(name)} ${esc(code)}」明細載入失敗，請稍後再試</div>`);
+  }
+}
+(function(){
+  const input=$("#stockSearch");
+  input.addEventListener("focus",()=>{loadSearch().catch(()=>{});
+    if(input.value.trim())runSearch(input.value);});
+  input.addEventListener("input",()=>runSearch(input.value));
+  input.addEventListener("blur",()=>setTimeout(()=>searchDrop(""),150));
+  input.addEventListener("keydown",e=>{
+    if(e.key==="Enter"){e.preventDefault();
+      if(searchActive>=0)pickSearch(searchActive);
+      else if(SEARCH){const q=input.value.trim();
+        const exact=SEARCH.find(s=>s[0]===q);if(exact)openSearchStock(exact);}}
+    else if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      e.preventDefault();if(!searchHits.length)return;
+      searchActive=(searchActive+(e.key==="ArrowDown"?1:-1)+searchHits.length)%searchHits.length;
+      document.querySelectorAll("#searchDrop .sitem").forEach((el,i)=>
+        el.classList.toggle("on",i===searchActive));}
+    else if(e.key==="Escape")searchDrop("");
+  });
+})();
 fetch("gooaye.json").then(r=>r.json()).then(d=>{GOO=d;if(page==="gooaye")render();})
   .catch(e=>{if(page==="gooaye")$("#gooaye").innerHTML=`<div class="panel">股癌資料載入失敗：${esc(e.message)}</div>`;});
 fetch("data.json").then(r=>r.json()).then(d=>{

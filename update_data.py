@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(HERE, "data.json")
 GOOAYE_PATH = os.path.join(HERE, "gooaye.json")
+SEARCH_PATH = os.path.join(HERE, "search.json")
 TPE = timezone(timedelta(hours=8))
 UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 
@@ -1072,6 +1073,103 @@ def enrich_events(details, old_details):
 
 
 # -------------------------------------------------------------------- main
+# ------------------------------------------------------------------ search
+def _shard_path(digit):
+    return os.path.join(HERE, f"search-bars-{digit}.json")
+
+
+def build_search(rows, date):
+    """Emit search.json (all listed/OTC 4-digit stocks incl. ETFs like
+    0050) plus search-bars-<first digit>.json shards with compact
+    6-month daily bars [open, high, low, close, volumeLots] aligned to
+    a shared dates array (null = no bar that day). History is backfilled
+    from Yahoo only for stocks with no/short stored history; afterwards
+    each run just appends the official daily bar, so recurring Actions
+    runs stay cheap. The frontend lazy-loads the index on first search
+    focus and one shard when a stock is opened."""
+    universe = {}
+    for r in rows:
+        code = r["code"]
+        if len(code) == 4 and code.isdigit() and code not in universe:
+            universe[code] = r
+    if not universe:
+        return
+    # Load previously stored bars: code -> {date: bar}
+    stored = {}
+    for digit in "0123456789":
+        try:
+            with open(_shard_path(digit), encoding="utf-8") as f:
+                shard = json.load(f)
+            dates = shard.get("dates", [])
+            for code, bars in (shard.get("bars") or {}).items():
+                stored[code] = {d: b for d, b in zip(dates, bars) if b}
+        except Exception:
+            pass
+    # Backfill stocks with little/no history from Yahoo (one-time cost;
+    # new listings and IPOs with genuinely short history retry cheaply).
+    todo = [c for c in universe if len(stored.get(c, {})) < 100]
+    if todo:
+        print(f"search backfill {len(todo)} stocks from Yahoo")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(code):
+            r = universe[code]
+            sym = code + (".TWO" if r["market"] == "上櫃" else ".TW")
+            for attempt in range(2):
+                try:
+                    chart = yahoo_chart(sym, "6mo", "1d")
+                    if chart and chart["bars"]:
+                        return code, {b[0]: [b[1], b[2], b[3], b[4],
+                                              round(b[5] / 1000)]
+                                      for b in chart["bars"]}
+                    return code, {}
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(2)
+            return code, {}
+
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for code, bars in ex.map(one, todo):
+                if bars:
+                    merged = dict(bars)
+                    merged.update(stored.get(code, {}))
+                    stored[code] = merged
+    # Append/overwrite today's official bar.
+    for code, r in universe.items():
+        o = r.get("open") or r["close"]
+        h = r.get("high") or r["close"]
+        lo = r.get("low") or r["close"]
+        stored.setdefault(code, {})[date] = [
+            round(o, 2), round(h, 2), round(lo, 2), round(r["close"], 2),
+            round(r.get("volumeLots") or 0)]
+    all_dates = sorted({d for c in universe for d in stored.get(c, {})})
+    all_dates = all_dates[-126:]
+    index = {
+        "generatedAt": datetime.now(TPE).isoformat(),
+        "date": date,
+        "stocks": [[c, r["name"], r["market"], round(r["close"], 2),
+                    round(r["changePct"], 2)
+                    if r.get("changePct") is not None else None]
+                   for c, r in sorted(universe.items())],
+    }
+    with open(SEARCH_PATH, "w", encoding="utf-8") as f:
+        json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
+    total = 0
+    for digit in "0123456789":
+        bars = {c: [stored.get(c, {}).get(d) for d in all_dates]
+                for c in sorted(universe) if c[0] == digit}
+        if not bars:
+            continue
+        with open(_shard_path(digit), "w", encoding="utf-8") as f:
+            json.dump({"dates": all_dates, "bars": bars}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+        total += os.path.getsize(_shard_path(digit))
+    have = sum(1 for c in universe if len(stored.get(c, {})) >= 20)
+    print(f"search index {len(universe)} stocks, bars>={20}d for {have}, "
+          f"shards {total/1e6:.2f}MB, dates {all_dates[0]}..{all_dates[-1]}")
+
+
+
 def load_old():
     try:
         with open(DATA_PATH, encoding="utf-8") as f:
@@ -1266,6 +1364,11 @@ def main():
             enrich_events(details, old.get("details", {}))
         except Exception as e:
             print("events failed:", e, file=sys.stderr)
+    if rows:
+        try:
+            build_search(rows, date)
+        except Exception as e:
+            print("search build failed:", e, file=sys.stderr)
     try:
         refresh_gooaye()
     except Exception as e:
