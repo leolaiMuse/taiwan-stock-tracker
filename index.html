@@ -493,7 +493,7 @@ function renderGooaye(){
   const cards=(GOO.cards||[]).filter(c=>
     gFilter==="week"?c.isThisWeek:gFilter==="tw"?c.market==="TW":gFilter==="us"?c.market==="US":true);
   el.innerHTML=`
-   <div class="note">資料整理自股癌節目實際內容（聽內容萃取、區分表態與僅提及），可能有遺漏，僅供追蹤參考、非投資建議。股價隨盤後排程自動更新；新集數由 Muse 聽完新內容後更新。</div>
+   <div class="note">資料整理自股癌節目實際內容（聽內容萃取、區分表態與僅提及），可能有遺漏，僅供追蹤參考、非投資建議。股價隨盤後排程自動更新；新集數由 Muse 聽完新內容後更新${GOO.contentUpdatedAt?`（內容更新時間：${esc(String(GOO.contentUpdatedAt).slice(0,16).replace("T"," "))}，最新 EP${GOO.latestEpNumber||""}）`:""}。</div>
    ${eps.map(e=>`<div class="panel" style="margin-bottom:12px">
      <div class="row"><b>${esc(e.title)}</b><span class="small">${esc(e.publishedDate)}・提到 ${e.mentionCount} 檔</span></div>
      <div style="line-height:1.7;margin-top:6px">${esc(e.summary)}</div>
