@@ -26,6 +26,8 @@ GOOAYE_PATH = os.path.join(HERE, "gooaye.json")
 SEARCH_PATH = os.path.join(HERE, "search.json")
 CHIPS_PATH = os.path.join(HERE, "chips.json")
 TPE = timezone(timedelta(hours=8))
+HIST_BARS = 300  # ~14 months: 1-year view (240) + MA240 年線 headroom
+COST_BARS = 150  # cost-line estimate window (近6個月), aligned to bars tail
 UA = {"User-Agent": "Mozilla/5.0 (compatible; taiwan-stock-site/1.0)"}
 
 INST_MAP = {}
@@ -735,9 +737,9 @@ def refresh_gooaye():
             candidates = ["BRK-B"]
         else:
             candidates = [sym.replace(".", "-")]
-        # US cards carry ~6 months of daily bars for the K-line detail
-        # view; TW cards use the detail data in data.json instead.
-        range_ = "6mo" if card.get("market") == "US" else "5d"
+        # US cards carry ~300 daily bars for the K-line detail view
+        # (1-year range + MA240); TW cards use data.json details instead.
+        range_ = "2y" if card.get("market") == "US" else "5d"
         chart = None
         for cand in candidates:
             try:
@@ -750,7 +752,7 @@ def refresh_gooaye():
         if chart:
             bars = chart["bars"]
             if card.get("market") == "US":
-                card["bars"] = bars[-126:]
+                card["bars"] = bars[-HIST_BARS:]
             last, prev = bars[-1], bars[-2]
             card["price"] = last[4]
             card["change"] = round(last[4] - prev[4], 2)
@@ -935,6 +937,7 @@ def enrich_cost_lines(details, old_details):
         old = old_details.get(code, {})
         old_cost, old_state, old_bars = (old.get("cost"), old.get("costState"),
                                         old.get("bars") or [])
+        by_date = {}
         if old_cost and old_state and old_bars:
             by_date = {b[0]: {k: (old_cost.get(k) or [None] * len(old_bars))[i]
                               for k in ("main", "foreign", "trust", "margin")}
@@ -947,9 +950,16 @@ def enrich_cost_lines(details, old_details):
                                by_date)
                 need_dates.update(bars[i][0] for i in new_idx)
                 continue
-        plans[code] = (0, {"main": [0, None], "foreign": [0, None],
-                           "trust": [0, None], "margin": [0, None, None]}, {})
-        need_dates.update(b[0] for b in bars)
+        # Fresh (re)compute only over the last COST_BARS bars so a
+        # longer chart history does not force fetching 300 days of
+        # institutional/margin data; earlier bars keep old values if
+        # any, else None (UI labels the estimate 近6個月）.
+        start = max(0, len(bars) - COST_BARS)
+        plans[code] = (start, {"main": [0, None], "foreign": [0, None],
+                               "trust": [0, None],
+                               "margin": [0, None, None]}, by_date
+                       if old_cost and old_bars else {})
+        need_dates.update(b[0] for b in bars[start:])
     if not plans:
         return
     days = fetch_cost_days(sorted(need_dates)) if need_dates else {}
@@ -1058,7 +1068,7 @@ def fetch_events():
 def enrich_events(details, old_details):
     """Merge freshly fetched events with previously accumulated ones."""
     fresh = fetch_events()
-    cutoff = (datetime.now(TPE) - timedelta(days=220)).strftime("%Y-%m-%d")
+    cutoff = (datetime.now(TPE) - timedelta(days=400)).strftime("%Y-%m-%d")
     n = 0
     for code, d in details.items():
         merged = {}
@@ -1339,7 +1349,7 @@ def build_search(rows, date):
             pass
     # Backfill stocks with little/no history from Yahoo (one-time cost;
     # new listings and IPOs with genuinely short history retry cheaply).
-    todo = [c for c in universe if len(stored.get(c, {})) < 100]
+    todo = [c for c in universe if len(stored.get(c, {})) < 260]
     if todo:
         print(f"search backfill {len(todo)} stocks from Yahoo")
         from concurrent.futures import ThreadPoolExecutor
@@ -1349,7 +1359,7 @@ def build_search(rows, date):
             sym = code + (".TWO" if r["market"] == "上櫃" else ".TW")
             for attempt in range(2):
                 try:
-                    chart = yahoo_chart(sym, "6mo", "1d")
+                    chart = yahoo_chart(sym, "2y", "1d")
                     if chart and chart["bars"]:
                         return code, {b[0]: [b[1], b[2], b[3], b[4],
                                               round(b[5] / 1000)]
@@ -1375,7 +1385,7 @@ def build_search(rows, date):
             round(o, 2), round(h, 2), round(lo, 2), round(r["close"], 2),
             round(r.get("volumeLots") or 0)]
     all_dates = sorted({d for c in universe for d in stored.get(c, {})})
-    all_dates = all_dates[-126:]
+    all_dates = all_dates[-HIST_BARS:]
     index = {
         "generatedAt": datetime.now(TPE).isoformat(),
         "date": date,
@@ -1545,7 +1555,7 @@ def main():
         print("gooaye detail codes skipped:", e, file=sys.stderr)
     details = {}
     prefetch_charts([c + (".TWO" if m == "上櫃" else ".TW")
-                     for c, (n, m) in codes.items()], range_="6mo")
+                     for c, (n, m) in codes.items()], range_="2y")
     def _detail(item):
         code, (name, market) = item
         _out = None
@@ -1553,16 +1563,16 @@ def main():
         sym = code + (".TWO" if market == "上櫃" else ".TW")
         try:
             try:
-                chart = yahoo_chart(sym, "6mo", "1d")
+                chart = yahoo_chart(sym, "2y", "1d")
             except Exception:
                 if market:
                     raise
                 sym = code + ".TWO"
                 market = "上櫃"
-                chart = yahoo_chart(sym, "6mo", "1d")
+                chart = yahoo_chart(sym, "2y", "1d")
             if not market:
                 market = "上市"
-            bars = chart["bars"]
+            bars = chart["bars"][-HIST_BARS:]
             last, prev = bars[-1], bars[-2]
             _out = {
                 "code": code, "name": name, "market": market,

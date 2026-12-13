@@ -48,7 +48,8 @@ tr.click{cursor:pointer}tr.click:hover{background:#262833}
 .indgrid i{display:inline-block;width:16px;height:3px;border-radius:2px;flex:0 0 auto}
 .indgrid .dot{width:11px;height:11px;border-radius:50%}
 .kinfo{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;min-height:34px;margin:8px 0 2px;font-size:15px;color:#d7dae2}.kinfo b{color:#fff;font-size:16px}
-canvas{width:100%;height:auto;display:block}
+canvas{width:100%;height:auto;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
 .news a{color:var(--txt);text-decoration:none}.news a:hover{text-decoration:underline}
 .news li{margin:10px 0;line-height:1.5}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.chip{background:#2a2438;border:1px solid #4a3f6b;color:#d6c6ff;border-radius:999px;padding:3px 10px;font-size:13px;line-height:1.4}.score{display:inline-block;background:#3b2d5c;color:#e6dcff;border-radius:8px;padding:4px 10px;font-weight:700}
@@ -101,12 +102,12 @@ const TABS=[["ai","AI自動追蹤強勢股"],["rebound","破底反彈候選"],["
 ["limit","漲停/跌停"],["contribution","指數貢獻"],["inst","法人買賣超"],["margin","融資增減"]];
 let DATA=null, tab="ai", detailCode=null, rangeMonths=3;
 let curBars=null, curDetail=null;
-const IND_DEFAULT={ma5:1,ma20:1,ma60:1,bollinger:1,resZone:1,supZone:1,gap:0,weekly:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
+const IND_DEFAULT={ma5:1,ma20:1,ma60:1,ma240:0,bollinger:1,resZone:1,supZone:1,gap:0,weekly:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
 let indShow={...IND_DEFAULT};
-try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));}catch(e){}
-function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV4",JSON.stringify(indShow));}catch(e){}
+try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV5")||localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));}catch(e){}
+function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV5",JSON.stringify(indShow));}catch(e){}
   const t=document.querySelector("#kTitle");if(t)t.textContent=indShow.weekly?"週K線":"日K線";
-  if(curBars)drawChart(curBars);}
+  if(curBars){if(k==="weekly")resetView();redrawChart();}}
 const EV_META={revenue:["evRevenue","月營收公告","#f59e0b","營"],quarter:["evQuarter","季財報公告","#fb923c","財"],exdiv:["evExdiv","除權息","#f87171","息"],conf:["evConf","法說會","#4ade80","法"],disposition:["evDisposition","處置區間","#facc15","處"]};
 const $=s=>document.querySelector(s);
 const fmt=(v,d=2)=>v==null?"—":Number(v).toLocaleString("zh-TW",{minimumFractionDigits:0,maximumFractionDigits:d});
@@ -287,12 +288,25 @@ function aggWeekly(barsAll){
   return out;
 }
 function chartBars(barsAll){return indShow.weekly?aggWeekly(barsAll):barsAll;}
-function rangeN(){return indShow.weekly?(rangeMonths===1?5:rangeMonths===3?14:26)
-  :(rangeMonths===1?22:rangeMonths===3?63:126);}
+function rangeN(){return indShow.weekly?(rangeMonths===1?5:rangeMonths===3?14:rangeMonths===6?26:52)
+  :(rangeMonths===1?22:rangeMonths===3?63:rangeMonths===6?126:240);}
+// Visible-window state for pan/zoom, in chartBars() index space.
+// start=null means "default window" (last rangeN bars).
+let viewStart=null,viewCount=null,viewHover=null;
+function viewWindow(total){
+  const count=Math.max(1,Math.min(Math.round(viewCount==null?rangeN():viewCount),total));
+  let start=viewStart==null?total-count:Math.round(viewStart);
+  start=Math.max(0,Math.min(start,total-count));
+  return {start,count};
+}
+function resetView(){viewStart=null;viewCount=null;viewHover=null;}
 function drawChartBase(barsAll,hover){
   barsAll=chartBars(barsAll);
-  const n=rangeN();
-  const bars=barsAll.slice(-n),base=barsAll.length-bars.length;
+  const win=viewWindow(barsAll.length);
+  const bars=barsAll.slice(win.start,win.start+win.count),base=win.start;
+  if(hover==null)hover=bars.length-1;
+  hover=Math.max(0,Math.min(hover,bars.length-1));
+  viewHover=hover;
   const {ma,hist,boll}=indicators(barsAll);
   const cv=$("#kchart"),ctx=cv.getContext("2d");
   const W=cv.width=cv.clientWidth*2,H=cv.height=760;
@@ -338,7 +352,7 @@ function drawChartBase(barsAll,hover){
   };
   if(indShow.bollinger)[0,1,2].forEach(j=>
     plot(bars.map((b,i)=>boll[base+i]?boll[base+i][j]:null),"#22d3ee",2,j===1?[2,6]:[7,6]));
-  [[5,"ma5","#4da3ff"],[20,"ma20","#ffc107"],[60,"ma60","#e879f9"]].forEach(([n2,k,c])=>{
+  [[5,"ma5","#4da3ff"],[20,"ma20","#ffc107"],[60,"ma60","#e879f9"],[240,"ma240","#a3e635"]].forEach(([n2,k,c])=>{
     if(indShow[k])plot(bars.map((b,i)=>ma(n2,base+i)),c,3);});
   // marker strips ABOVE price area (never overlay candles):
   // events on the upper row, gap markers on the lower row.
@@ -354,6 +368,10 @@ function drawChartBase(barsAll,hover){
     ctx.fillStyle="#171321";ctx.fillText(m[3],x,35);
   });
   const gaps=[];
+  if(indShow.gap&&base>0&&bars.length){
+    if(bars[0][3]>barsAll[base-1][2])gaps.push([0,1,barsAll[base-1][2],bars[0][3]]);
+    else if(bars[0][2]<barsAll[base-1][3])gaps.push([0,-1,bars[0][2],barsAll[base-1][3]]);
+  }
   if(indShow.gap)for(let i=1;i<bars.length;i++){
     if(bars[i][3]>bars[i-1][2])gaps.push([i,1,bars[i-1][2],bars[i][3]]);
     else if(bars[i][2]<bars[i-1][3])gaps.push([i,-1,bars[i][2],bars[i-1][3]]);
@@ -409,12 +427,14 @@ function drawChartBase(barsAll,hover){
       const srcIdx=(b.srcIdx!=null?b.srcIdx:base+hover);
       const cv2=k=>cost[k]?cost[k][srcIdx]:null;
       const dayEv=evs.filter(ev=>ev.date>=(b.from||b[0])&&ev.date<=(b.to||b[0]));
-      const gap=indShow.gap&&hover>0?(b[3]>bars[hover-1][2]?[1,bars[hover-1][2],b[3]]
-        :b[2]<bars[hover-1][3]?[-1,bars[hover-1][3],b[2]]:null):null;
+      const pb=hover>0?bars[hover-1]:(base>0?barsAll[base-1]:null);
+      const gap=indShow.gap&&pb?(b[3]>pb[2]?[1,pb[2],b[3]]
+        :b[2]<pb[3]?[-1,pb[3],b[2]]:null):null;
       el.innerHTML=`<b>${b[0].replace(/-/g,"/")}${indShow.weekly?" 週":""}</b><span>開 ${fmt(b[1])}</span><span>高 ${fmt(b[2])}</span><span>低 ${fmt(b[3])}</span><span>收 ${fmt(b[4])}</span><span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span><span>量 ${fmt(curDetail&&(curDetail.market==="US"||curDetail.searchOnly)?b[5]:b[5]/1000,0)}${curDetail&&curDetail.market==="US"?"股":"張"}</span>`
       +(indShow.ma5?`<span style="color:#4da3ff">MA5 ${m5?fmt(m5):"—"}</span>`:"")
       +(indShow.ma20?`<span style="color:#ffc107">MA20 ${m20?fmt(m20):"—"}</span>`:"")
       +(indShow.ma60?`<span style="color:#e879f9">MA60 ${ma(60,base+hover)?fmt(ma(60,base+hover)):"—"}</span>`:"")
+      +(indShow.ma240?`<span style="color:#a3e635">年線 ${ma(240,base+hover)?fmt(ma(240,base+hover)):"—"}</span>`:"")
       +(cv2("main")?`<span style="color:#f87171">主力成本 ${fmt(cv2("main"))}</span>`:"")
       +(cv2("foreign")?`<span style="color:#a78bfa">外資成本 ${fmt(cv2("foreign"))}</span>`:"")
       +(cv2("trust")?`<span style="color:#34d399">投信成本 ${fmt(cv2("trust"))}</span>`:"")
@@ -424,23 +444,101 @@ function drawChartBase(barsAll,hover){
     }
   }
 }
+function redrawChart(){if(curBars)drawChartBase(curBars,viewHover);}
 function drawChart(barsAll){
-  const n0=rangeN();
-  drawChartBase(barsAll,Math.min(n0,barsAll.length)-1);
+  resetView();
+  drawChartBase(barsAll,null);
   const cv=$("#kchart");
-  const pick=e=>{
+  const PADL=10,PADR=75; // CSS px, half of canvas padL/padR (canvas is 2x)
+  const geom=()=>{
     const r=cv.getBoundingClientRect();
-    const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
-    const bars=chartBars(barsAll).slice(-rangeN());
-    const padL=10,padR=75;
-    const frac=(cx-padL)/(r.width-padL-padR);
-    const idx=Math.max(0,Math.min(bars.length-1,Math.floor(frac*bars.length)));
-    drawChartBase(barsAll,idx);
+    const total=chartBars(barsAll).length;
+    const win=viewWindow(total);
+    const plotW=r.width-PADL-PADR;
+    return {r,total,win,plotW,barW:plotW/win.count};
   };
-  cv.onmousemove=pick;
-  cv.ontouchstart=e=>{pick(e);};
-  cv.ontouchmove=e=>{e.preventDefault();pick(e);};
-  cv.onmouseleave=()=>drawChartBase(barsAll,Math.min(n0,barsAll.length)-1);
+  const idxAt=clientX=>{
+    const {r,win,plotW}=geom();
+    const frac=(clientX-r.left-PADL)/plotW;
+    return {frac,idx:Math.max(0,Math.min(win.count-1,Math.floor(frac*win.count)))};
+  };
+  const clampView=()=>{
+    const total=chartBars(barsAll).length;
+    viewCount=Math.max(Math.min(10,total),Math.min(viewCount,total));
+    viewStart=Math.max(0,Math.min(viewStart,total-viewCount));
+  };
+  const zoomAt=(clientX,factor)=>{
+    const {r,win,plotW}=geom();
+    const frac=Math.max(0,Math.min(1,(clientX-r.left-PADL)/plotW));
+    const anchor=win.start+frac*win.count; // bar under cursor stays put
+    viewCount=win.count*factor;
+    clampView();
+    viewStart=anchor-frac*viewCount;
+    clampView();
+    viewHover=Math.max(0,Math.min(viewCount-1,Math.floor(frac*viewCount)));
+    redrawChart();
+  };
+  const pointers=new Map();
+  let drag=null,pinch=null;
+  cv.onpointerdown=e=>{
+    cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2){
+      const pts=[...pointers.values()];
+      pinch={dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),
+             midX:(pts[0].x+pts[1].x)/2};
+      drag=null;
+    }else if(e.pointerType==="mouse"&&e.button===0){
+      const {win}=geom();
+      drag={x:e.clientX,start:win.start,count:win.count,moved:false};
+    }
+  };
+  cv.onpointermove=e=>{
+    const prev=pointers.get(e.pointerId);
+    if(prev)pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pinch&&pointers.size===2){
+      e.preventDefault();
+      const pts=[...pointers.values()];
+      const dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      const midX=(pts[0].x+pts[1].x)/2;
+      if(pinch.dist>0&&dist>0){
+        // pinch apart = zoom in; midpoint shift also pans via anchor
+        zoomAt(midX,pinch.dist/dist);
+      }
+      pinch={dist,midX};
+      return;
+    }
+    if(drag&&(e.buttons&1)){
+      const dx=e.clientX-drag.x;
+      if(Math.abs(dx)>3)drag.moved=true;
+      if(drag.moved){
+        const {plotW}=geom();
+        viewCount=drag.count;
+        viewStart=drag.start-dx/(plotW/drag.count);
+        clampView();
+        viewHover=idxAt(e.clientX).idx;
+        redrawChart();
+        return;
+      }
+    }
+    // plain hover (mouse) or one-finger touch: crosshair only
+    viewHover=idxAt(e.clientX).idx;
+    redrawChart();
+  };
+  const endPointer=e=>{
+    pointers.delete(e.pointerId);
+    if(pointers.size<2)pinch=null;
+    if(pointers.size===0)drag=null;
+  };
+  cv.onpointerup=endPointer;
+  cv.onpointercancel=endPointer;
+  cv.addEventListener("wheel",e=>{
+    e.preventDefault();
+    zoomAt(e.clientX,Math.exp(e.deltaY*0.0012));
+  },{passive:false});
+  cv.onmouseleave=()=>{
+    if(!drag||!drag.moved){viewHover=null;redrawChart();}
+  };
 }
 let searchDetail=null;
 function chipsHtml(ch){
@@ -500,7 +598,7 @@ function openDetail(code){
        <summary>指標設定（打勾顯示${d.searchOnly?"":"；主力／外資／投信／融資成本顯示於圖上方資訊列"}）</summary>
        <div class="indgrid">
          <h4>MA：移動平均線</h4>
-         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
+         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
            .map(([k,t,c])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${c}"></i>${t}</label>`).join("")}
          ${d.searchOnly?"":`<h4>事件標記（標在K線圖上方，不擋K線）</h4>`+
          [["evRevenue","月營收公告","#f59e0b"],["evQuarter","季財報公告","#fb923c"],["evExdiv","除權息","#f87171"],["evConf","法說會","#4ade80"],["evDisposition","處置區間","#facc15"]]
@@ -509,9 +607,9 @@ function openDetail(code){
        <div class="small" style="margin-top:8px">${d.searchOnly?"該股無法人成本/事件資料（僅排行與股癌追蹤股有預先計算），K線與技術指標照常顯示。設定會記在這台裝置。":"成本線為估算：近6個月法人（主力＝外資＋投信＋自營）淨買超以當日收盤加權平均、賣超減倉、倉位歸零重置；融資成本以融資餘額增減同法估算，非實際持倉成本。事件來源：證交所／櫃買除權息預告、處置公告、重大訊息法說會公告；月營收／季財報公告日資料來源建置中，暫無標記。設定會記在這台裝置。"}</div>
      </details>
      <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
-       <span class="range" style="flex:none">${[1,3,6].map(m=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${m}個月</button>`).join("")}</span></div>
+       <span class="range" style="flex:none">${[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]].map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("")}</span></div>
      <canvas id="kchart"></canvas>
-     <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。</div>
+     <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      ${(()=>{const fut=(d.events||[]).filter(ev=>ev.date>(bars[bars.length-1]||[])[0]);
        return fut.length?`<div class="note">即將到來：${fut.map(ev=>`${ev.date.slice(5).replace("-","/")} ${esc(ev.label)}`).join("　・　")}</div>`:"";})()}
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
@@ -636,15 +734,15 @@ function openUsDetail(c){
        <summary>指標設定（打勾顯示）</summary>
        <div class="indgrid">
          <h4>MA：移動平均線</h4>
-         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
+         ${[["ma5","MA5","#4da3ff"],["ma20","MA20","#ffc107"],["ma60","MA60 季線","#e879f9"],["ma240","MA240 年線","#a3e635"],["bollinger","布林軌道","#22d3ee"],["resZone","壓力區","#9ea3af"],["supZone","支撐區","#9ea3af"],["gap","跳空缺口","#f59e0b"],["weekly","週K","#38bdf8"]]
            .map(([k,t,col])=>`<label><input type="checkbox" ${indShow[k]?"checked":""} onchange="setInd('${k}',this.checked)"><i style="background:${col}"></i>${t}</label>`).join("")}
        </div>
        <div class="small" style="margin-top:8px">美股無法人／融資成本與台股事件標記，設定會記在這台裝置。</div>
      </details>
      <div class="row" style="align-items:flex-end;gap:10px"><div class="kinfo" id="kInfo" style="flex:1"></div>
-       <span class="range" style="flex:none">${[1,3,6].map(m=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${m}個月</button>`).join("")}</span></div>
+       <span class="range" style="flex:none">${[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]].map(([m,t])=>`<button class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("")}</span></div>
      <canvas id="kchart"></canvas>
-     <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。</div>
+     <div class="note">壓力／支撐區依波段高低點群聚（±ATR）計算，隨顯示區間重算，僅供參考。K線可左右拖曳平移、滑鼠滾輪縮放（手機雙指縮放），切換股票或區間會重置。</div>
      <div class="row"><span>多空趨勢 <span class="tag ${score>0?"bull":"bear"}">${trend}</span></span>
      <span class="small">MACD柱 <span class="${cls(hist[i])}">${hist[i]>0?"+":""}${fmt(hist[i])}</span>　KD K${fmt(ks[i],0)} D${fmt(ds[i],0)}</span></div>
      <h2 style="margin-top:20px">訊號（近20日）</h2>
