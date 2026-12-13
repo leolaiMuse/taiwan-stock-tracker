@@ -2106,14 +2106,9 @@ def build_compare(universe, stored, all_dates, date):
 # that would allow 八大公股券商分點 estimation is captcha-gated, one stock at
 # a time, and marked 不得逕自散布, so it is not automatable at scale for a
 # public site. build_nsf therefore emits: official status, media estimates
-# (labelled), the 9th-round core-8 watchlist with real prices since the
-# 2026-11-06 authorization, a media-events timeline, the branch watchlist,
-# and past-round performance. `estimate` stays null until a licensed /
-# automatable branch feed exists; its schema (daily/holdings/realized) is
-# what the frontend renders when populated.
-NSF_CORE8 = [("2330", "台積電"), ("2454", "聯發科"), ("3711", "日月光投控"),
-             ("2308", "台達電"), ("2382", "廣達"), ("2317", "鴻海"),
-             ("2881", "富邦金"), ("1301", "台塑")]
+# (labelled), a media-events timeline, the branch watchlist, past-round
+# performance, and the 八大行庫 top-10 estimate with a per-stock event
+# ledger (build_nsf_estimate, reference only).
 NSF_BRANCHES = [  # 八大公股券商 (TWSE broker codes, head offices)
     {"code": "1040", "name": "臺銀證券", "bank": "臺灣銀行"},
     {"code": "1030", "name": "土銀", "bank": "土地銀行"},
@@ -2166,19 +2161,42 @@ def build_nsf_estimate(details):
     for day in seed.get("days", []):
         for code, name, lots, amt_wan in day.get("buys", []) + day.get("sells", []):
             h = hold.setdefault(code, {"code": code, "name": name, "lots": 0.0,
-                                       "costWan": 0.0, "realizedWan": 0.0})
+                                       "costWan": 0.0, "realizedWan": 0.0,
+                                       "buyLots": 0.0, "buyWan": 0.0,
+                                       "sellLots": 0.0, "sellWan": 0.0,
+                                       "coveredSellLots": 0.0, "events": []})
+            ev = {"date": day["date"],
+                  "side": "buy" if lots > 0 else "sell",
+                  "lots": round(abs(lots)),
+                  "amountYi": round(abs(amt_wan) / 10000, 3),
+                  "price": (round(abs(amt_wan) * 10 / abs(lots), 2)
+                            if lots else None),
+                  "realizedYi": None, "uncoveredLots": 0}
             if lots > 0:
                 h["lots"] += lots
                 h["costWan"] += amt_wan
-            elif lots < 0 and h["lots"] > 0:
+                h["buyLots"] += lots
+                h["buyWan"] += amt_wan
+            elif lots < 0:
                 sell, proceeds = -lots, -amt_wan
-                avg = h["costWan"] / h["lots"]
-                covered = min(sell, h["lots"])
-                h["realizedWan"] += proceeds * covered / sell - avg * covered
-                h["costWan"] -= avg * covered
-                h["lots"] -= covered
-                if h["lots"] < 1e-9:
-                    h["lots"] = h["costWan"] = 0.0
+                h["sellLots"] += sell
+                h["sellWan"] += proceeds
+                if h["lots"] > 0:
+                    avg = h["costWan"] / h["lots"]
+                    covered = min(sell, h["lots"])
+                    realized = proceeds * covered / sell - avg * covered
+                    h["realizedWan"] += realized
+                    h["costWan"] -= avg * covered
+                    h["lots"] -= covered
+                    h["coveredSellLots"] += covered
+                    ev["realizedYi"] = round(realized / 10000, 3)
+                    ev["uncoveredLots"] = round(sell - covered)
+                    if h["lots"] < 1e-9:
+                        h["lots"] = h["costWan"] = 0.0
+                else:
+                    # 賣超超過推估庫存：視為原有持股，不計已實現
+                    ev["uncoveredLots"] = round(sell)
+            h["events"].append(ev)
         b = day.get("buys") or [None]
         s = day.get("sells") or [None]
         daily.append({"date": day["date"], "totalYi": day.get("totalYi"),
@@ -2215,6 +2233,12 @@ def build_nsf_estimate(details):
             "unrealizedYi": (round(market_yi - h["costWan"] / 10000, 2)
                              if market_yi is not None else None),
             "realizedYi": round(h["realizedWan"] / 10000, 3),
+            "buyLots": round(h["buyLots"]),
+            "buyYi": round(h["buyWan"] / 10000, 2),
+            "sellLots": round(h["sellLots"]),
+            "sellYi": round(h["sellWan"] / 10000, 2),
+            "coveredSellLots": round(h["coveredSellLots"]),
+            "events": h["events"],
         })
     return {
         "source": seed.get("source"), "sourceUrl": seed.get("sourceUrl"),
@@ -2225,35 +2249,13 @@ def build_nsf_estimate(details):
         "marketYi": round(sum(r["marketYi"] or 0 for r in out_rows[:30]), 1),
         "unrealizedYi": round(sum(r["unrealizedYi"] or 0 for r in out_rows[:30]), 2),
         "realizedYi": round(sum(h["realizedWan"] for h in hold.values()) / 10000, 3),
-        "holdings": out_rows[:30], "holdingsCount": len(out_rows),
+        "holdings": out_rows, "holdingsCount": len(out_rows),
         "daily": daily,
     }
 
 
 def build_nsf(details):
     """Emit nsf.json for the 國安基金追蹤 section (see note above)."""
-    core = []
-    for code, name in NSF_CORE8:
-        bars = ((details or {}).get(code) or {}).get("bars") or []
-        if not bars:
-            try:
-                bars = yahoo_chart(code + ".TW", "6mo", "1d")["bars"]
-            except Exception as e:
-                print("nsf core", code, "failed:", e, file=sys.stderr)
-        if not bars:
-            continue
-        base = [b for b in bars if b[0] <= "2026-11-06"][-1]
-        since = [b for b in bars if b[0] > "2026-11-06"] or [bars[-1]]
-        last = bars[-1]
-        core.append({
-            "code": code, "name": name,
-            "baseDate": base[0], "baseClose": base[4],
-            "date": last[0], "close": last[4],
-            "sincePct": round((last[4] / base[4] - 1) * 100, 2),
-            "highSince": max(b[2] for b in since),
-            "lowSince": min(b[3] for b in since),
-            "volumeLotsSince": int(sum(b[5] for b in since) // 1000),
-        })
     out = {
         "generatedAt": datetime.now(TPE).isoformat(),
         "status": {
@@ -2267,7 +2269,6 @@ def build_nsf(details):
         "estimateNote": ("以公開八大行庫日報每日買超/賣超前10名彙總推估，僅供參考："
                          "只計入前10名，實際進出更大；分點含一般客戶委託，"
                          "不等於國安基金實際持股。"),
-        "core8": core,
         "branches": NSF_BRANCHES,
         "timeline": [{"date": d, "kind": k, "text": t}
                      for d, k, t in NSF_TIMELINE],
@@ -2277,7 +2278,8 @@ def build_nsf(details):
     }
     with open(NSF_PATH, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"nsf: core8 {len(core)}/8, "
+    est = out["estimate"] or {}
+    print(f"nsf: holdings {est.get('holdingsCount', 0)}, "
           f"{os.path.getsize(NSF_PATH)/1e3:.1f}KB")
 
 
