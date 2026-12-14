@@ -14,6 +14,7 @@ pip install step.
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -306,6 +307,57 @@ def section_contribution(rows, date, prev_index):
             "note": "貢獻點數依「發行股數×漲跌金額÷上市總市值×前日指數」估算；上櫃股票不在加權指數成分內，故只有上市股。"}
 
 
+_INST_TOTALS_CACHE = {}
+
+
+def inst_totals(rows, date_iso, inst_map=None):
+    """三大法人各自買賣超金額（億）for one day.
+
+    TWSE part is the official BFI82U amount (fetch_bfi82u_day, defined
+    below: 外資 = 外資及陸資 + 外資自營商，自營 = 自行買賣 + 避險）.
+    TPEx publishes net lots only, so the OTC part is estimated per
+    category as net lots x close (same method as the market strip
+    total) and labelled as an estimate. Returns None when BFI82U has
+    not published yet.
+    """
+    if date_iso in _INST_TOTALS_CACHE:
+        return _INST_TOTALS_CACHE[date_iso]
+    twse = fetch_bfi82u_day(date_iso)
+    if not twse:
+        return None
+    inst_map = INST_MAP if inst_map is None else inst_map
+    otc = {"foreignYi": 0.0, "trustYi": 0.0, "dealerYi": 0.0}
+    has_otc = False
+    for r in rows:
+        if r.get("market") != "上櫃":
+            continue
+        vals = inst_map.get(r["code"])
+        if not vals:
+            continue
+        has_otc = True
+        close = r.get("close") or 0
+        otc["foreignYi"] += (vals[0] or 0) * close / 1e5
+        otc["trustYi"] += (vals[1] or 0) * close / 1e5
+        otc["dealerYi"] += (vals[2] or 0) * close / 1e5
+    otc = {k: round(v, 2) for k, v in otc.items()}
+    combined = {k: round(twse[k] + otc[k], 2) for k in otc}
+    out = dict(combined)
+    out["totalYi"] = round(sum(combined.values()), 2)
+    out["twse"] = twse
+    out["twseYi"] = round(sum(twse.values()), 2)
+    out["otcEst"] = otc
+    out["otcEstYi"] = round(sum(otc.values()), 2)
+    out["date"] = date_iso
+    out["note"] = ("上市為證交所 BFI82U 官方金額（外資含外資自營商、"
+                   "自營含自行買賣＋避險）；上櫃無官方金額，"
+                   "以買賣超張數×收盤價估算後併入。"
+                   if has_otc else
+                   "上市為證交所 BFI82U 官方金額（外資含外資自營商、"
+                   "自營含自行買賣＋避險）；上櫃估算尚無資料，未併入。")
+    _INST_TOTALS_CACHE[date_iso] = out
+    return out
+
+
 def section_institutional(rows_by_code, date_compact):
     inst = {}
     # TWSE T86
@@ -336,6 +388,11 @@ def section_institutional(rows_by_code, date_compact):
         data = fetch_json(
             "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading")
         for r in data:
+            # TPEx openapi keys are unstable (stray spaces / invisible
+            # chars in some responses broke the foreign column);
+            # normalize keys before lookup.
+            r = {re.sub(r"[^A-Za-z0-9-]", "", str(k)): v
+                 for k, v in r.items()}
             code = str(r.get("SecuritiesCompanyCode", "")).strip()
             if not code or code in inst:
                 continue
@@ -365,8 +422,16 @@ def section_institutional(rows_by_code, date_compact):
                            dealerLots=round(dl), instTotalLots=round(total)))
     buy = sorted(merged, key=lambda r: -r["instTotalLots"])[:10]
     sell = sorted(merged, key=lambda r: r["instTotalLots"])[:10]
+    date_iso = (f"{date_compact[:4]}-{date_compact[4:6]}-"
+                f"{date_compact[6:8]}")
+    totals = None
+    try:
+        totals = inst_totals(list(rows_by_code.values()), date_iso, inst)
+    except Exception as e:
+        print("institutional totals failed:", e, file=sys.stderr)
     return {"date": None, "leftTitle": "三大法人買超前 10", "left": buy,
             "rightTitle": "三大法人賣超前 10", "right": sell,
+            "totals": totals,
             "note": "外資＋投信＋自營合計買賣超（張），上市＋上櫃個股合併；約下午 3 點後更新當日數字。"}
 
 
@@ -481,7 +546,7 @@ def build_market(rows, date, date_compact, old, inst_ready, margin_ready):
     of institutional amount and margin-amount change (TPEx publishes
     lots, not amounts), computed as lots x close and labelled as such.
     Each sub-field keeps its previous value/date when its source has
-    not published yet (14:10 run keeps 15:30/21:30 fields, etc.).
+    not published yet (14:30 run keeps 15:30/21:30 fields, etc.).
     """
     m = dict(old or {})
     m["date"] = date
@@ -528,20 +593,9 @@ def build_market(rows, date, date_compact, old, inst_ready, margin_ready):
     # TPEx estimate (net lots x close; TPEx publishes lots only).
     if inst_ready:
         try:
-            d = fetch_json("https://www.twse.com.tw/fund/BFI82U"
-                           f"?response=json&dayDate={date_compact}&type=day")
-            twse_yi = None
-            for r in d.get("data", []):
-                if str(r[0]).strip() == "合計":
-                    v = num(r[3])
-                    twse_yi = round(v / 1e8, 2) if v is not None else None
-            if twse_yi is not None:
-                otc_est = sum(
-                    (INST_MAP.get(r["code"], (0, 0, 0, 0))[3] or 0)
-                    * r["close"] for r in rows if r["market"] == "上櫃") / 1e5
-                m["inst"] = {"totalYi": round(twse_yi + otc_est, 2),
-                             "twseYi": twse_yi,
-                             "otcEstYi": round(otc_est, 2), "date": date}
+            totals = inst_totals(rows, date)
+            if totals:
+                m["inst"] = dict(totals)
         except Exception as e:
             print("market institutional amount failed:", e, file=sys.stderr)
     # Margin amount change （億）: TWSE official 融資金額 delta +
@@ -2170,8 +2224,12 @@ def build_compare(universe, stored, all_dates, date):
     wanted = {v[2] for v in industry.values() if v[2]}
     sectors = {name: [hist.get(name, {}).get(d) for d in all_dates]
                for name in sorted(wanted)}
+    now_iso = datetime.now(TPE).isoformat()
+    estimate = build_nsf_estimate(details)
     out = {
-        "generatedAt": datetime.now(TPE).isoformat(),
+        "generatedAt": now_iso,
+        "updatedAt": now_iso,
+        "dataThrough": (estimate or {}).get("to"),
         "date": date,
         "dates": all_dates,
         "taiex": [hist["發行量加權股價指數"].get(d) for d in all_dates],
@@ -2446,7 +2504,7 @@ def build_nsf(details):
             "mediaAsOf": "2026-12-08",
             "officialNote": "護盤期間官方不公布買進標的與金額，停止護盤後才公布成本與損益",
         },
-        "estimate": build_nsf_estimate(details),
+        "estimate": estimate,
         "estimateNote": ("以公開八大行庫日報每日買超/賣超前10名彙總推估，僅供參考："
                          "只計入前10名，實際進出更大；分點含一般客戶委託，"
                          "不等於國安基金實際持股。"),

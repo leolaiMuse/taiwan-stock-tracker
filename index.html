@@ -139,17 +139,24 @@ let DATA=null, tab="ai", detailCode=null, rangeMonths=3;
 let curBars=null, curDetail=null, curMonthly=null, curWeekly=null, curMinute=null;
 const IND_DEFAULT={ma5:1,ma20:1,ma60:1,ma240:0,bollinger:1,resZone:1,supZone:1,gap:0,evRevenue:1,evQuarter:1,evExdiv:1,evConf:1,evDisposition:1};
 let indShow={...IND_DEFAULT};
-let chartPeriod="day"; // day | week | month | min1 | min5 | min15 | min60
+let chartPeriod="day"; // day | week | month | min1 | min5 | min15 | min60 | intra（當日走勢）
 try{Object.assign(indShow,JSON.parse(localStorage.getItem("indSettingsV5")||localStorage.getItem("indSettingsV4")||localStorage.getItem("indSettingsV3")||"{}"));
   const savedPeriod=localStorage.getItem("chartPeriodV1");
-  if(["day","week","month","min1","min5","min15","min60"].includes(savedPeriod))chartPeriod=savedPeriod;
+  if(["day","week","month","min1","min5","min15","min60","intra"].includes(savedPeriod))chartPeriod=savedPeriod;
   else if(indShow.weekly)chartPeriod="week"; // migrate old weekly checkbox
 }catch(e){}
 delete indShow.weekly;
-const PERIOD_LABEL={day:"日K線",week:"週K線",month:"月K線",min1:"1分K線",min5:"5分K線",min15:"15分K線",min60:"60分K線"};
+const PERIOD_LABEL={day:"日K線",week:"週K線",month:"月K線",min1:"1分K線",min5:"5分K線",min15:"15分K線",min60:"60分K線",intra:"當日走勢"};
 const isMinute=()=>chartPeriod.startsWith("min");
+const isIntra=()=>chartPeriod==="intra";
 const minuteN=()=>+chartPeriod.slice(3);
 function periodNote(){
+  if(isIntra()){
+    if(!curMinute||!(curMinute.bars||[]).length)
+      return "當日走勢僅排行/股癌追蹤股提供（搜尋股無分K資料），請切回日K/週K/月K。";
+    const upd=curMinute.updatedAt?String(curMinute.updatedAt).slice(0,16).replace("T"," "):"";
+    return `${curMinute.date} 當日走勢・非即時，盤後更新${upd?"（資料更新時間 "+upd+"）":""}；白線為均價（累計成交量加權近似），虛線為昨收。`;
+  }
   if(isMinute()){
     if(!curMinute||!(curMinute.bars||[]).length)
       return "分K僅排行/股癌追蹤股提供（搜尋股無分K資料），請切回日K/週K/月K。";
@@ -161,7 +168,7 @@ function periodNote(){
   return "";
 }
 function setPeriod(p){
-  if(!["day","week","month","min1","min5","min15","min60"].includes(p)||p===chartPeriod)return;
+  if(!["day","week","month","min1","min5","min15","min60","intra"].includes(p)||p===chartPeriod)return;
   chartPeriod=p;
   try{localStorage.setItem("chartPeriodV1",p);}catch(e){}
   const t=document.querySelector("#kTitle");if(t)t.textContent=PERIOD_LABEL[p];
@@ -169,7 +176,7 @@ function setPeriod(p){
   const sel=document.querySelector("#minuteSel");
   if(sel){sel.value=isMinute()?p:"";sel.classList.toggle("on",isMinute());}
   const rw=document.querySelector("#rangeWrap");
-  if(rw)rw.style.display=isMinute()?"none":"";
+  if(rw)rw.style.display=(isMinute()||isIntra())?"none":"";
   const note=document.querySelector("#periodNote");if(note)note.textContent=periodNote();
   resetView();redrawChart();
   if(p==="month"||p==="week")ensurePeriodBars(p);
@@ -184,7 +191,8 @@ function periodRangeHtml(){
     .map(([p,t])=>`<button data-period="${p}" class="${chartPeriod===p?"on":""}" onclick="setPeriod('${p}')">${t}</button>`).join("");
   const rng=[[1,"1個月"],[3,"3個月"],[6,"6個月"],[12,"1年"]]
     .map(([m,t])=>`<button data-range="${m}" class="${rangeMonths===m?"on":""}" onclick="setRange(${m})">${t}</button>`).join("");
-  return `<span class="range" style="flex:none"><button onclick="scrollToCompare()" title="跳到下方走勢比較">比較</button>${minuteSel}${per}</span><span class="range" id="rangeWrap" style="flex:none${isMinute()?";display:none":""}">${rng}</span>`;
+  const intraBtn=`<button data-period="intra" class="${chartPeriod==="intra"?"on":""}" onclick="setPeriod('intra')">當日走勢</button>`;
+  return `<span class="range" style="flex:none"><button onclick="scrollToCompare()" title="跳到下方走勢比較">比較</button>${intraBtn}${minuteSel}${per}</span><span class="range" id="rangeWrap" style="flex:none${(isMinute()||isIntra())?";display:none":""}">${rng}</span>`;
 }
 function setInd(k,on){indShow[k]=on?1:0;try{localStorage.setItem("indSettingsV5",JSON.stringify(indShow));}catch(e){}
   if(curBars)redrawChart();}
@@ -305,6 +313,19 @@ const EXTRAS={
   rebound:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
   pullback:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
 };
+function instTotalsHtml(sec){
+  const t=sec.totals||((DATA.market||{}).inst&&DATA.market.inst.foreignYi!=null?DATA.market.inst:null);
+  if(!t)return "";
+  const card=(label,v)=>`<div class="cmpcard"><div class="nm">${label}</div>
+    <div class="vl ${cls(v)}">${v>0?"+":""}${fmt(v,1)}<span class="munit">億</span></div></div>`;
+  return `<div class="panel" style="margin-bottom:14px">
+    <h2>三大法人買賣超金額 <span class="mut" style="font-size:14px">${esc(t.date||sec.date||"")}</span></h2>
+    <div class="cmpcards" style="margin:0">
+      ${card("外資",t.foreignYi)}${card("投信",t.trustYi)}${card("自營",t.dealerYi)}${card("合計",t.totalYi)}
+    </div>
+    <div class="note" style="margin:8px 2px 0">${esc(t.note||"上市為證交所官方金額；上櫃以買賣超張數×收盤價估算後併入。")}</div>
+  </div>`;
+}
 function render(){
   gooDetail=null;gooUsSymbol=null;searchDetail=null;
   $("#segTw").className=page==="tw"?"on":"";
@@ -330,6 +351,7 @@ function render(){
   const right=sec.rightTitle?rankTable(sec.rightTitle,sec.right,sec.rightTotal,exR,tab==="limit"?"limit-dn":null):"";
   $("#view").innerHTML=`
     <div class="note">資料日期：${esc(sec.date||"—")}</div>
+    ${tab==="inst"?instTotalsHtml(sec):""}
     <div class="${right?"pair":""}">${left}${right}</div>
     <div class="note">${esc(sec.note||"")}</div>`;
 }
@@ -432,6 +454,8 @@ function aggMinute(){
   return out;
 }
 function chartBars(barsAll){
+  if(isIntra())return (curMinute&&curMinute.bars||[])
+    .map(b=>[curMinute.date+" "+b[0],b[1],b[2],b[3],b[4],b[5]||0]);
   if(isMinute())return aggMinute();
   if(chartPeriod==="week"){
     if(curWeekly&&curWeekly.length>=26)
@@ -473,7 +497,7 @@ async function ensurePeriodBars(period){
   }catch(e){/* keep aggregated fallback */}
 }
 function rangeN(){
-  if(isMinute())return 10000; // whole latest session, clamped to bars
+  if(isMinute()||isIntra())return 10000; // whole latest session, clamped to bars
   if(chartPeriod==="week")return rangeMonths===1?13:rangeMonths===3?26:rangeMonths===6?52:156;
   if(chartPeriod==="month")return rangeMonths===1?12:rangeMonths===3?24:rangeMonths===6?36:60;
   return rangeMonths===1?22:rangeMonths===3?63:rangeMonths===6?126:240;
@@ -508,7 +532,132 @@ function unfilledGaps(barsAll){
   }
   return out;
 }
+function intraSession(){
+  // [startMin,endMin,ticks,label] fixed session axis per market.
+  return (curDetail&&curDetail.market==="US")
+    ?[570,960,[570,630,690,750,810,870,930,960],"ET"]
+    :[540,810,[540,600,660,720,780,810],""];
+}
+function intraPrevClose(){
+  if(!curMinute)return null;
+  const bars=curBars||[],i=bars.findIndex(b=>b[0]===curMinute.date);
+  if(i>0)return bars[i-1][4];
+  if(i<0&&bars.length&&curMinute.date>bars[bars.length-1][0])
+    return bars[bars.length-1][4];
+  return (curDetail&&curDetail.prevClose)||null;
+}
+function drawIntraday(hover){
+  const cv=$("#kchart");if(!cv)return;
+  const ctx=cv.getContext("2d");
+  const W=cv.width=cv.clientWidth*2,H=cv.height=760;
+  const bars=(curMinute&&curMinute.bars)||[];
+  const el=document.querySelector("#kInfo");
+  if(!bars.length){
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle="#9ea3af";ctx.font="30px sans-serif";ctx.textAlign="center";
+    ctx.fillText("當日走勢僅排行/股癌追蹤股提供，此檔無分K資料",W/2,380);
+    ctx.textAlign="left";
+    if(el)el.innerHTML="<span>當日走勢僅排行/股癌追蹤股提供（搜尋股無分K資料），請切回日K/週K/月K。</span>";
+    return;
+  }
+  const [s0,s1,ticks,tz]=intraSession();
+  const prev=intraPrevClose();
+  const mins=b=>+b[0].slice(0,2)*60+ +b[0].slice(3,5);
+  // cumulative VWAP approx from typical price x volume
+  let cumPV=0,cumV=0;
+  const avg=bars.map(b=>{
+    const v=b[5]||0;cumPV+=(b[2]+b[3]+b[4])/3*v;cumV+=v;
+    return cumV?cumPV/cumV:b[4];
+  });
+  const padR=150,padL=20,padT=60,chartH=460,volY=padT+chartH+34,volH=100;
+  let hi=Math.max(...bars.map(b=>b[2]),...avg,prev||-Infinity);
+  let lo=Math.min(...bars.map(b=>b[3]),...avg,prev||Infinity);
+  const pad=(hi-lo)*0.08||hi*0.01;hi+=pad;lo-=pad;
+  const X=m=>padL+(m-s0)/(s1-s0)*(W-padL-padR);
+  const Y=v=>padT+chartH-(v-lo)/(hi-lo)*chartH;
+  ctx.clearRect(0,0,W,H);ctx.font="26px sans-serif";
+  for(let g=0;g<=4;g++){const v=lo+(hi-lo)*g/4,y=Y(v);
+    ctx.strokeStyle="#2c2e38";ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillStyle="#9ea3af";ctx.fillText(fmt(v),W-padR+14,y+8);}
+  if(prev!=null){
+    ctx.strokeStyle="rgba(230,234,242,.55)";ctx.lineWidth=2;ctx.setLineDash([10,8]);
+    ctx.beginPath();ctx.moveTo(padL,Y(prev));ctx.lineTo(W-padR,Y(prev));ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle="#c9cdd6";ctx.font="24px sans-serif";
+    ctx.fillText("昨收 "+fmt(prev),padL+6,Y(prev)-10);
+  }
+  // price line, red above prevClose / green below (漲紅跌綠)
+  ctx.lineWidth=3;ctx.lineJoin="round";
+  for(let i=1;i<bars.length;i++){
+    const up=prev==null?bars[i][4]>=bars[i-1][4]:bars[i][4]>=prev;
+    ctx.strokeStyle=up?"#ff4d4f":"#20c997";
+    ctx.beginPath();
+    ctx.moveTo(X(mins(bars[i-1])),Y(bars[i-1][4]));
+    ctx.lineTo(X(mins(bars[i])),Y(bars[i][4]));
+    ctx.stroke();
+  }
+  // white average-price line
+  ctx.strokeStyle="#f5f7fa";ctx.lineWidth=2.5;ctx.beginPath();
+  avg.forEach((v,i)=>{const x=X(mins(bars[i])),y=Y(v);
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();
+  ctx.fillStyle="#f5f7fa";ctx.font="24px sans-serif";
+  ctx.fillText("均價 "+fmt(avg[avg.length-1]),padL+6,padT+26);
+  // high / low labels
+  const ih=bars.reduce((a,b,i)=>b[2]>bars[a][2]?i:a,0);
+  const il=bars.reduce((a,b,i)=>b[3]<bars[a][3]?i:a,0);
+  ctx.font="bold 27px sans-serif";
+  ctx.fillStyle="#ff4d4f";
+  ctx.fillText(`▲${fmt(bars[ih][2])} ${bars[ih][0]}`,
+    Math.max(padL,Math.min(X(mins(bars[ih])),W-padR-230)),Y(bars[ih][2])-14);
+  ctx.fillStyle="#20c997";
+  ctx.fillText(`▼${fmt(bars[il][3])} ${bars[il][0]}`,
+    Math.max(padL,Math.min(X(mins(bars[il])),W-padR-230)),Y(bars[il][3])+38);
+  // volume bars
+  ctx.strokeStyle="#3a3d4a";ctx.lineWidth=2;ctx.beginPath();
+  ctx.moveTo(padL,volY-16);ctx.lineTo(W-padR,volY-16);ctx.stroke();
+  ctx.fillStyle="rgba(255,255,255,.03)";
+  ctx.fillRect(padL,volY-10,W-padL-padR,volH+16);
+  ctx.fillStyle="#c9cdd6";ctx.font="bold 25px sans-serif";
+  ctx.fillText("成交量",padL+4,volY+24);
+  const vmax=Math.max(...bars.map(b=>b[5]||0))||1;
+  const bw=Math.max(2,(W-padL-padR)/(s1-s0)*0.8);
+  bars.forEach(b=>{
+    ctx.fillStyle=b[4]>=b[1]?"#ff4d4f":"#20c997";
+    const h=(b[5]||0)/vmax*volH;
+    ctx.fillRect(X(mins(b))-bw/2,volY+volH-h,bw,h);
+  });
+  // fixed session time axis
+  ctx.fillStyle="#9ea3af";ctx.font="25px sans-serif";
+  ticks.forEach((t,i)=>{
+    const lab=String(Math.floor(t/60)).padStart(2,"0")+":"+
+      String(t%60).padStart(2,"0")+(i===ticks.length-1&&tz?" "+tz:"");
+    const x=X(t),w=ctx.measureText(lab).width;
+    ctx.fillText(lab,Math.max(padL,Math.min(x-w/2,W-padR-w)),volY+volH+38);
+  });
+  if(hover==null)hover=bars.length-1;
+  hover=Math.max(0,Math.min(hover,bars.length-1));
+  viewHover=hover;
+  const b=bars[hover],x=X(mins(b)),y=Y(b[4]);
+  ctx.strokeStyle="rgba(230,234,242,.75)";ctx.lineWidth=2;ctx.setLineDash([8,7]);
+  ctx.beginPath();ctx.moveTo(x,padT-24);ctx.lineTo(x,volY+volH);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle="#f0f2f5";ctx.beginPath();ctx.arc(x,y,7,0,7);ctx.fill();
+  if(el){
+    const chg=prev?(b[4]-prev)/prev*100:null;
+    const isUS=curDetail&&curDetail.market==="US";
+    el.innerHTML=`<b>${esc(curMinute.date)} ${esc(b[0])}${tz?" "+tz:""}</b>`
+      +`<span>價格 ${fmt(b[4])}</span>`
+      +(chg==null?"":`<span class="${chg>=0?"up":"dn"}">漲跌 ${chg>0?"+":""}${fmt(chg)}%</span>`)
+      +`<span style="color:#f5f7fa">均價 ${fmt(avg[hover])}</span>`
+      +(prev==null?"":`<span>昨收 ${fmt(prev)}</span>`)
+      +`<span>量 ${fmt(isUS?(b[5]||0):(b[5]||0)/1000,0)}${isUS?"股":"張"}</span>`
+      +`<span class="small">盤後更新 ${esc(String(curMinute.updatedAt||"").slice(0,16).replace("T"," "))}</span>`;
+  }
+}
 function drawChartBase(barsAll,hover){
+  if(isIntra()){drawIntraday(hover);return;}
   barsAll=chartBars(barsAll);
   if(!barsAll.length){
     const cv0=$("#kchart");if(cv0){const c0=cv0.getContext("2d");
@@ -715,6 +864,15 @@ function drawChart(barsAll){
   const idxAt=clientX=>{
     const {r,win,plotW}=geom();
     const frac=(clientX-r.left-PADL)/plotW;
+    if(isIntra()&&curMinute&&(curMinute.bars||[]).length){
+      const [s0,s1]=intraSession(),target=s0+frac*(s1-s0);
+      let best=0,bd=1e9;
+      curMinute.bars.forEach((b,i)=>{
+        const m=+b[0].slice(0,2)*60+ +b[0].slice(3,5);
+        if(Math.abs(m-target)<bd){bd=Math.abs(m-target);best=i;}
+      });
+      return {frac,idx:best};
+    }
     return {frac,idx:Math.max(0,Math.min(win.count-1,Math.floor(frac*win.count)))};
   };
   const clampView=()=>{
@@ -751,7 +909,7 @@ function drawChart(barsAll){
   cv.onpointermove=e=>{
     const prev=pointers.get(e.pointerId);
     if(prev)pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(pinch&&pointers.size===2){
+    if(pinch&&pointers.size===2&&!isIntra()){
       e.preventDefault();
       const pts=[...pointers.values()];
       const dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
@@ -763,7 +921,7 @@ function drawChart(barsAll){
       pinch={dist,midX};
       return;
     }
-    if(drag&&(e.buttons&1)){
+    if(drag&&(e.buttons&1)&&!isIntra()){
       const dx=e.clientX-drag.x;
       if(Math.abs(dx)>3)drag.moved=true;
       if(drag.moved){
@@ -789,6 +947,7 @@ function drawChart(barsAll){
   cv.onpointerup=endPointer;
   cv.onpointercancel=endPointer;
   cv.addEventListener("wheel",e=>{
+    if(isIntra())return; // fixed session axis, let page scroll
     e.preventDefault();hoverActive=true;
     zoomAt(e.clientX,Math.exp(e.deltaY*0.0012));
   },{passive:false});
@@ -1185,7 +1344,9 @@ function renderNsf(){
     </table></div>
     ${(est.holdings||[]).length>30?`<button class="fbtn" style="margin-top:10px" onclick="const show=this.textContent.startsWith('顯示全部');document.querySelectorAll('.nsf-extra').forEach(r=>{const main=r.cells&&r.cells.length>1;r.style.display=(show&&main)?'':'none'});this.textContent=show?'只顯示前30檔':'顯示全部 ${fmt(est.holdingsCount,0)} 檔'">顯示全部 ${fmt(est.holdingsCount,0)} 檔</button>`:""}
     <div class="small" style="margin-top:8px">賣超超過推估庫存的部分視為原有持股，不計已實現損益；未實現以最新收盤計算，無現價者顯示「—」。</div></div>`:"";
+  const nsfUpd=String(NSF.updatedAt||NSF.generatedAt||"").slice(0,16).replace("T"," ");
   el.innerHTML=`
+   <div class="note">目前資料至 ${esc(NSF.dataThrough||(est&&est.to)||"—")}・更新時間 ${esc(nsfUpd||"—")}（台北時間）・預計更新：平日 21:30 後更新（分點資料公布後每日一次）</div>
    <div class="note">官方已確認與推估分開標示：${esc(st.officialNote||"")}。僅供追蹤參考、非投資建議。</div>
    <div class="panel" style="margin-bottom:12px">
      <div class="row"><b style="font-size:20px">第${st.round}次護盤進行中</b><span class="tag st-bull">官方已確認</span></div>
@@ -1286,7 +1447,7 @@ function openUsDetail(c){
      <div class="note">整理自節目內容、可能遺漏，僅供參考、非投資建議。</div>
    </div>`;
   window.scrollTo(0,0);
-  curBars=bars;curDetail={market:"US",cost:{},events:[]};curMonthly=c.monthlyBars||null;curWeekly=c.weeklyBars||null;curMinute=c.minuteBars||null;drawChart(bars);
+  curBars=bars;curDetail={market:"US",cost:{},events:[],prevClose:prev[4]};curMonthly=c.monthlyBars||null;curWeekly=c.weeklyBars||null;curMinute=c.minuteBars||null;drawChart(bars);
   initCompare({market:"US",code:c.symbol,name:c.name,bars});
 }
 
