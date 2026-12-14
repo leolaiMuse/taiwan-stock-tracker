@@ -19,6 +19,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -58,11 +59,24 @@ WATCHLIST = [
 ]
 
 
-def fetch_json(url, timeout=30):
-    # TWSE openapi occasionally truncates large payloads
-    # (IncompleteRead); retry a few times before giving up.
+_HOST_FAILS = {}
+_HOST_LOCK = threading.Lock()
+
+
+def fetch_json(url, timeout=12, attempts=2):
+    # Fail fast: a slow source must not hold the whole batch hostage.
+    # 12s x 2 attempts caps one URL at ~25s (was 30s x 3 + sleeps
+    # ~= 96s). A per-host circuit breaker skips a host that just
+    # failed twice for 90s, so e.g. a TPEx outage costs two timeouts
+    # total instead of one per date/stock. Callers already keep the
+    # previous section data when a fetch raises.
+    host = urllib.parse.urlparse(url).netloc
+    with _HOST_LOCK:
+        fails, until = _HOST_FAILS.get(host, (0, 0))
+    if fails >= 2 and time.time() < until:
+        raise TimeoutError(f"{host} circuit open, skipping")
     last = None
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
             headers = dict(UA, **{"Accept-Encoding": "gzip"})
             req = urllib.request.Request(url, headers=headers)
@@ -71,11 +85,17 @@ def fetch_json(url, timeout=30):
                 if r.headers.get("Content-Encoding") == "gzip":
                     import gzip
                     body = gzip.decompress(body)
-                return json.loads(body.decode("utf-8", "replace"))
+                out = json.loads(body.decode("utf-8", "replace"))
+            with _HOST_LOCK:
+                _HOST_FAILS.pop(host, None)
+            return out
         except Exception as e:
             last = e
-            if attempt < 2:
-                time.sleep(2 * (attempt + 1))
+            if attempt + 1 < attempts:
+                time.sleep(1)
+    with _HOST_LOCK:
+        fails, _ = _HOST_FAILS.get(host, (0, 0))
+        _HOST_FAILS[host] = (fails + 1, time.time() + 90)
     raise last
 
 
@@ -546,7 +566,7 @@ def build_market(rows, date, date_compact, old, inst_ready, margin_ready):
     of institutional amount and margin-amount change (TPEx publishes
     lots, not amounts), computed as lots x close and labelled as such.
     Each sub-field keeps its previous value/date when its source has
-    not published yet (14:30 run keeps 15:30/21:30 fields, etc.).
+    not published yet (14:37 run keeps 15:37/21:37 fields, etc.).
     """
     m = dict(old or {})
     m["date"] = date
@@ -845,7 +865,7 @@ def yahoo_news(code, name):
         url = (f"https://news.google.com/rss/search?q={q}"
                "&hl=zh-TW&gl=TW&ceid=TW:zh-Hant")
         req = urllib.request.Request(url, headers=UA)
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             root = ET.fromstring(r.read())
         out = []
         for item in root.iter("item"):
@@ -1346,31 +1366,35 @@ def fetch_cost_days(dates):
     """
     from concurrent.futures import ThreadPoolExecutor
 
-    def one(iso):
-        dc = iso.replace("-", "")
-        merged = {}
-        for fn, arg in ((_twse_inst_day, dc), (_tpex_inst_day, iso)):
-            try:
-                for code, v in fn(arg).items():
-                    merged.setdefault(code, [0, 0, 0, None])[:3] = v
-            except Exception as e:
-                print(f"cost inst {iso} {fn.__name__} failed:", e,
-                      file=sys.stderr)
-        for fn, arg in ((_twse_margin_day, dc), (_tpex_margin_day, iso)):
-            try:
-                for code, bal in fn(arg).items():
-                    merged.setdefault(code, [0, 0, 0, None])[3] = bal
-            except Exception as e:
-                print(f"cost margin {iso} {fn.__name__} failed:", e,
-                      file=sys.stderr)
-        return iso, merged
+    # Flatten (date x source) so one slow source/date cannot block
+    # the other three sources for that date behind it.
+    def one(task):
+        iso, kind, fn, arg = task
+        try:
+            return iso, kind, fn(arg)
+        except Exception as e:
+            print(f"cost {kind} {iso} {fn.__name__} failed:", e,
+                  file=sys.stderr)
+            return iso, kind, {}
 
+    tasks = []
+    for iso in dates:
+        dc = iso.replace("-", "")
+        tasks += [(iso, "inst", _twse_inst_day, dc),
+                  (iso, "inst", _tpex_inst_day, iso),
+                  (iso, "margin", _twse_margin_day, dc),
+                  (iso, "margin", _tpex_margin_day, iso)]
     out = {}
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        for iso, merged in ex.map(one, dates):
-            if merged:
-                out[iso] = merged
-    return out
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for iso, kind, got in ex.map(one, tasks):
+            merged = out.setdefault(iso, {})
+            for code, v in got.items():
+                rec = merged.setdefault(code, [0, 0, 0, None])
+                if kind == "inst":
+                    rec[:3] = v
+                else:
+                    rec[3] = v
+    return {iso: m for iso, m in out.items() if m}
 
 
 def _roll_cost(state, net, close):
@@ -1708,7 +1732,7 @@ def _tdcc_big_holders():
     import io
     req = urllib.request.Request(
         "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5", headers=UA)
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=20) as r:
         text = r.read().decode("utf-8-sig", "replace")
     out = {}
     for row in csv.DictReader(io.StringIO(text)):
@@ -1750,17 +1774,12 @@ def enrich_chips(details, old_details):
         dc = iso.replace("-", "")
         merged = {}
         for fn, arg in ((_twse_inst_day, dc), (_tpex_inst_day, iso)):
-            for attempt in range(3):
-                try:
-                    for code, v in fn(arg).items():
-                        merged.setdefault(code, v)
-                    break
-                except Exception as e:
-                    if attempt == 2:
-                        print(f"chips inst {iso} {fn.__name__} failed:", e,
-                              file=sys.stderr)
-                    else:
-                        time.sleep(2)
+            try:
+                for code, v in fn(arg).items():
+                    merged.setdefault(code, v)
+            except Exception as e:
+                print(f"chips inst {iso} {fn.__name__} failed:", e,
+                      file=sys.stderr)
         return iso, merged
 
     inst_days = {}

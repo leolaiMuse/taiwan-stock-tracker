@@ -113,7 +113,7 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
   <h1>台股盤後資料、自動追蹤股癌</h1>
   <div class="views"><img alt="瀏覽次數" src="https://visitor-badge.laobi.icu/badge?page_id=leolaimuse.taiwan-stock-tracker&left_text=%E7%80%8F%E8%A6%BD%E6%AC%A1%E6%95%B8&left_color=%2323252f&right_color=%237c5cd6" style="height:22px"></div>
   <div class="sub" id="genAt">載入中…</div>
-  <div class="sub">平日盤後分批自動更新：14:30 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:30 三大法人買賣超　・　21:30 融資增減</div>
+  <div class="sub">平日盤後分批自動更新：14:37 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:37 三大法人買賣超　・　21:37 融資增減</div>
 </header>
 <section class="mkt" id="marketStrip" aria-label="大盤資訊"></section>
 <div class="topbar">
@@ -1623,8 +1623,8 @@ function renderMarket(){
      <div class="mlab">漲停／跌停${m.date?` <span class="mut">${dstr(m.date)}</span>`:""}</div>
      <div class="mval"><span class="up">${limitUp??"—"}</span><span class="mut">／</span><span class="dn">${limitDown??"—"}</span></div>
      <div class="small">上市＋上櫃個股</div></div>
-   ${yiCard("三大法人合計",m.inst,"totalYi","買賣超・15:30更新","mktTab('inst')")}
-   ${yiCard("融資增減",m.margin,"deltaYi","融資金額・21:30更新","mktTab('margin')")}`;
+   ${yiCard("三大法人合計",m.inst,"totalYi","買賣超・15:37更新","mktTab('inst')")}
+   ${yiCard("融資增減",m.margin,"deltaYi","融資金額・21:37更新","mktTab('margin')")}`;
   if(MKT_INTRA){
     drawIntraday(null);
     const cv=$("#mktIntra");
