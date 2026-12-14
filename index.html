@@ -546,7 +546,7 @@ function intraPrevClose(){
     return bars[bars.length-1][4];
   return (curDetail&&curDetail.prevClose)||null;
 }
-function drawIntraday(hover){
+function drawDetailIntraday(hover){
   const cv=$("#kchart");if(!cv)return;
   const ctx=cv.getContext("2d");
   const W=cv.width=cv.clientWidth*2,H=cv.height=760;
@@ -657,7 +657,7 @@ function drawIntraday(hover){
   }
 }
 function drawChartBase(barsAll,hover){
-  if(isIntra()){drawIntraday(hover);return;}
+  if(isIntra()){drawDetailIntraday(hover);return;}
   barsAll=chartBars(barsAll);
   if(!barsAll.length){
     const cv0=$("#kchart");if(cv0){const c0=cv0.getContext("2d");
