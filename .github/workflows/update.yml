@@ -2,10 +2,12 @@ name: 更新台股資料並部署網站
 
 on:
   schedule:
-    # 台北時間平日 14:30 / 15:30 / 21:30 = UTC 06:30 / 07:30 / 13:30
-    - cron: "30 6 * * 1-5"
-    - cron: "30 7 * * 1-5"
-    - cron: "30 13 * * 1-5"
+    # 台北時間平日 14:37 / 15:37 / 21:37 = UTC 06:37 / 07:37 / 13:37
+    # 避開 :00/:30 尖峰分鐘：GitHub 官方明載 schedule 高負載時
+    # 會延遲、甚至丟棄排隊中的 run（2026-12-14 三批全中）
+    - cron: "37 6 * * 1-5"
+    - cron: "37 7 * * 1-5"
+    - cron: "37 13 * * 1-5"
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -16,23 +18,20 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  # 單一群組序列化所有 run，避免同時 push 資料衝突；不取消進行中
+  group: taiwan-stock-update
   cancel-in-progress: false
 
 jobs:
   update-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: 取出程式碼
         uses: actions/checkout@v4
-
-      - name: 設定 Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: 抓取盤後資料更新 data.json
         run: python3 update_data.py
@@ -46,7 +45,16 @@ jobs:
             echo "資料沒有變化，不用 commit"
           else
             git commit -m "盤後資料更新 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            git push
+            # 執行期間若有人手動上傳，push 會被拒；rebase 後重試，
+            # 資料檔衝突以本次抓取為準（-X theirs 在 rebase 時指
+            # 被 replay 的本 commit），避免整批失敗
+            for i in 1 2 3; do
+              if git push; then break; fi
+              echo "push 被拒，rebase 後重試 ($i)"
+              git fetch origin main
+              git rebase -X theirs origin/main || { git rebase --abort; exit 1; }
+              if [ "$i" = 3 ]; then git push; fi
+            done
           fi
 
       - name: 設定 GitHub Pages
