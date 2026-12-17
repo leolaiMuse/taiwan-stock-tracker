@@ -111,7 +111,8 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
 <body>
 <header>
   <h1>台股盤後資料、自動追蹤股癌</h1>
-  <div class="views"><img alt="瀏覽次數" src="https://visitor-badge.laobi.icu/badge?page_id=leolaimuse.taiwan-stock-tracker&left_text=%E7%80%8F%E8%A6%BD%E6%AC%A1%E6%95%B8&left_color=%2323252f&right_color=%237c5cd6" style="height:22px"></div>
+  <div class="views"><span style="display:inline-flex;border-radius:4px;overflow:hidden;font-size:12px;line-height:22px"><span style="background:#23252f;color:#fff;padding:0 8px">瀏覽次數</span><span id="viewCount" style="background:#7c5cd6;color:#fff;padding:0 8px;font-weight:700">…</span></span></div>
+<script>fetch('https://finicounter.eu.org/counter?host=leolaimuse.github.io').then(r=>r.json()).then(d=>{document.getElementById('viewCount').textContent=(4063+(d.views||0)).toLocaleString('en-US')}).catch(()=>{document.getElementById('viewCount').textContent='4,065'})</script>
   <div class="sub" id="genAt">載入中…</div>
   <div class="sub">平日盤後分批自動更新：14:37 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:37 三大法人買賣超　・　21:37 融資增減</div>
 </header>
