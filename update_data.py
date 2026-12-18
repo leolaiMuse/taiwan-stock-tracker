@@ -248,6 +248,34 @@ def enrich(rows):
     return rows
 
 
+def apply_official_quote(entry, row, date):
+    """Override Yahoo-derived quote fields with the official TWSE/TPEx
+    daily row for the same date.
+
+    Watchlist/detail changePct is normally computed from Yahoo bars
+    (last close vs bars[-2] close). If Yahoo drops or garbles the
+    previous trading day's bar, bars[-2] silently becomes an earlier
+    day and the % is wrong (0050 2026-12-18 showed +4.05% vs the
+    12-16 close instead of +0.06% vs 12-17). The official row's
+    close/change already encodes the true reference price, so prefer
+    it whenever it matches the entry's date.
+    """
+    if not row or not date or entry.get("date") != date:
+        return entry
+    close, change, prev = row.get("close"), row.get("change"), \
+        row.get("prevClose")
+    if close is None or change is None or not prev:
+        return entry
+    entry["price"] = close
+    for field in ("open", "high", "low"):
+        if row.get(field) is not None:
+            entry[field] = row[field]
+    entry["prevClose"] = round(prev, 2)
+    entry["change"] = round(change, 2)
+    entry["changePct"] = round(change / prev * 100, 2)
+    return entry
+
+
 def top(rows, key, n=10, reverse=True):
     vals = [r for r in rows if r.get(key) is not None]
     vals.sort(key=lambda r: r[key], reverse=reverse)
@@ -661,8 +689,16 @@ def yahoo_chart(symbol, range_="6mo", interval="1d"):
         o, h, l, c = (q.get(k, [None] * len(ts))[i]
                       for k in ("open", "high", "low", "close"))
         v = q.get("volume", [None] * len(ts))[i]
-        if None in (o, h, l, c):
+        if c is None:
             continue
+        # Yahoo occasionally returns a bar with null open/high/low but a
+        # valid close (0050 on 2026-12-17). Dropping the whole bar made
+        # bars[-2] jump back two trading days, so changePct was computed
+        # against the wrong prevClose (+4.05% instead of +0.06%).
+        # Keep the bar, filling missing OHL with the close.
+        o = c if o is None else o
+        h = c if h is None else h
+        l = c if l is None else l
         day = datetime.fromtimestamp(t, TPE).strftime("%Y-%m-%d")
         bars.append([day, round(o, 2), round(h, 2), round(l, 2),
                      round(c, 2), int(v or 0)])
@@ -2675,6 +2711,18 @@ def main():
                 "foreignLots": (inst_by_code.get(code) or {}).get("foreignLots"),
                 "trustLots": (inst_by_code.get(code) or {}).get("trustLots"),
             }
+            if kind == "stock":
+                apply_official_quote(entry, by_code.get(code), date)
+            elif kind == "index" and rows:
+                _taiex = (TWSE_MARKET_RAW.get(date_compact) or {}) \
+                    .get("taiex") or {}
+                if _taiex.get("value") is not None \
+                        and _taiex.get("change") is not None:
+                    apply_official_quote(entry, {
+                        "close": _taiex["value"],
+                        "change": _taiex["change"],
+                        "prevClose": _taiex["value"] - _taiex["change"],
+                    }, date)
         except Exception as e:
             print(f"watchlist {symbol} failed:", e, file=sys.stderr)
         if entry:
@@ -2741,6 +2789,7 @@ def main():
                                or old_d.get("minuteBars")),
                 "news": yahoo_news(code, name) or old_d.get("news", []),
             }
+            apply_official_quote(_out, by_code.get(code), date)
         except Exception as e:
             print(f"detail {code} failed:", e, file=sys.stderr)
             if old_d:
