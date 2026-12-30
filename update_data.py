@@ -953,62 +953,330 @@ def indicators(bars):
     return closes, ks, ds, hist, ma
 
 
+def _fetch_json_identity(url, timeout=10):
+    """fetch_json variant without gzip, with Range resume: the TWSE
+    t187ap05/06 summaries truncate mid-body (IncompleteRead) often,
+    worse with gzip, verified 2026-12-30. Resume from the partial
+    byte count; if the server ignores Range, restart clean."""
+    import http.client
+    data = b""
+    last = None
+    for _ in range(10):
+        headers = dict(UA, **{"Accept-Encoding": "identity"})
+        if data:
+            headers["Range"] = f"bytes={len(data)}-"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                if data and r.status == 200:
+                    data = b""  # Range ignored: full body follows
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            return json.loads(data.decode("utf-8", "replace"))
+        except http.client.IncompleteRead as e:
+            last = e
+            data += e.partial or b""
+        except Exception as e:
+            last = e  # timeouts before any byte also retry
+    raise last
+
+
+def _ai_fundamentals():
+    """{code: {revYoY, grossMargin, opIncome, netIncome}} from official
+    MOPS summaries republished by TWSE/TPEx openapi:
+    t187ap05 monthly revenue, t187ap06 ci income statement (general
+    industry format only; financials etc. have no gross margin here).
+    Any source failing just leaves that part empty."""
+    from concurrent.futures import ThreadPoolExecutor
+    urls = {
+        "rev_tw": "https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
+        "rev_otc": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O",
+        "inc_tw": "https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci",
+        "inc_otc": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_ci",
+    }
+    out = {}
+    def one(item):
+        key, url = item
+        try:
+            return key, _fetch_json_identity(url, timeout=15)
+        except Exception as e:
+            print(f"ai fundamentals {key} failed:", e, file=sys.stderr)
+            return key, []
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = dict(ex.map(one, urls.items()))
+    for key in ("rev_tw", "rev_otc"):
+        for r in results.get(key) or []:
+            code = str(r.get("公司代號", "")).strip()
+            yoy = num(r.get("營業收入-去年同月增減(%)"))
+            if code and yoy is not None:
+                out.setdefault(code, {})["revYoY"] = round(yoy, 1)
+    for key in ("inc_tw", "inc_otc"):
+        for r in results.get(key) or []:
+            code = str(r.get("公司代號") or
+                       r.get("SecuritiesCompanyCode") or "").strip()
+            rev = num(r.get("營業收入"))
+            gross = num(r.get("營業毛利（毛損）淨額"))
+            if gross is None:
+                gross = num(r.get("營業毛利（毛損）"))
+            if not code or not rev:
+                continue
+            d = out.setdefault(code, {})
+            if gross is not None:
+                d["grossMargin"] = round(gross / rev * 100, 1)
+            d["opIncome"] = num(r.get("營業利益（損失）"))
+            d["netIncome"] = num(r.get("本期淨利（淨損）"))
+            d["nonOp"] = num(r.get("營業外收入及支出"))
+    return out
+
+
+def _ai_local_json(path, key):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get(key, {}) or {}
+    except Exception:
+        return {}
+
+
 def ai_strong(rows, date):
+    """AI自動追蹤強勢股: trend + chips + fundamentals, no chasing the
+    first breakout bar. Hard-ish filters: above a rising MA60, MA5>MA10
+    >MA20 alignment, MA20 deviation >12% excluded. Types: 短線拉回
+    (breakout then volume-shrinking pullback to neckline/MA), 波段
+    (rising MA60 + alignment + same-industry peers strengthening),
+    飆股候選 (波段 + 千張大戶 up + revenue YoY up + inst 5d buying).
+    No branch （分點） or tick （外內盤） data is used: institutional
+    5-day flow, 千張大戶 and margin stand in for chips, labelled as
+    such in the note."""
     cands = [r for r in rows if is_common_stock(r["code"])
              and (r["amountYi"] or 0) >= 1.5
              and r["changePct"] is not None]
-    cands.sort(key=lambda r: -(r["changePct"] + min(r["amountYi"], 30) / 10))
+    cands.sort(key=lambda r: -(min(r["amountYi"], 100) / 10
+                               + max(r["changePct"], -5)))
+    cands = cands[:120]
     prefetch_charts([r["code"] + (".TW" if r["market"] == "上市" else ".TWO")
-                     for r in cands[:45]])
-    scored = []
-    for r in cands[:45]:
+                     for r in cands], range_="6mo")
+    chips = _ai_local_json(CHIPS_PATH, "stocks")
+    industry = _ai_local_json(COMPARE_PATH, "industry")
+    fund = _ai_fundamentals()
+
+    # First pass: technicals per candidate.
+    tech = {}
+    for r in cands:
         sym = r["code"] + (".TW" if r["market"] == "上市" else ".TWO")
         try:
-            chart = yahoo_chart(sym, "3mo", "1d")
+            chart = yahoo_chart(sym, "6mo", "1d")
         except Exception:
             chart = None
-        if not chart or len(chart["bars"]) < 25:
+        if not chart or len(chart["bars"]) < 70:
             continue
         bars = chart["bars"]
         closes, ks, ds, hist, ma = indicators(bars)
         i = len(bars) - 1
+        m5, m10, m20, m60 = ma(5, i), ma(10, i), ma(20, i), ma(60, i)
+        m60_prev = ma(60, i - 5)
+        if not (m5 and m10 and m20 and m60 and m60_prev):
+            continue
+        dev20 = (closes[i] - m20) / m20 * 100
+        if dev20 > 12:
+            continue  # 離均線太遠，不追高
         vols = [b[5] for b in bars]
         avg_vol = sum(vols[-21:-1]) / 20 if len(vols) > 20 else 0
         vol_ratio = vols[-1] / avg_vol if avg_vol else 0
-        m5, m20 = ma(5, i), ma(20, i)
-        score, reasons = 0, []
-        pct = r["changePct"]
-        score += max(0, min(pct, 10)) * 3
-        if pct >= 9.5:
-            reasons.append("接近漲停")
-        if vol_ratio >= 1.5:
-            score += min(vol_ratio, 10) * 2
-            reasons.append(f"量比{vol_ratio:.1f}倍")
-        if m20 and closes[-1] > m20:
-            if closes[-2] <= (ma(20, i - 1) or 0):
-                score += 12; reasons.append("突破MA20")
+        b = bars[-1]
+        close_pos = ((b[4] - b[3]) / (b[2] - b[3])
+                     if b[2] > b[3] else 0.5)
+        # ATR20 (simple mean of true range).
+        trs = []
+        for j in range(i - 19, i + 1):
+            pc = closes[j - 1]
+            trs.append(max(bars[j][2] - bars[j][3],
+                           abs(bars[j][2] - pc), abs(bars[j][3] - pc)))
+        atr = sum(trs) / len(trs) if trs else 0
+        # 短線拉回: volume breakout of prior-20d high within last
+        # 10 sessions, now pulling back near neckline/MA10/MA20 on
+        # shrinking volume without breaking the neckline.
+        pullback, neckline = False, None
+        for j in range(max(21, i - 10), i):
+            prior_high = max(x[2] for x in bars[j - 20:j])
+            prior_avg = sum(vols[j - 20:j]) / 20
+            if closes[j] > prior_high and prior_avg \
+                    and vols[j] > 1.5 * prior_avg:
+                neckline = prior_high
+                near = any(abs(closes[i] - x) / x <= 0.03
+                           for x in (neckline, m10, m20) if x)
+                if near and closes[i] >= neckline * 0.97 \
+                        and vols[i] < 0.7 * vols[j] and vol_ratio < 1.2:
+                    pullback = True
+                break
+        tech[r["code"]] = {
+            "r": r, "bars": bars, "closes": closes, "ks": ks, "ds": ds,
+            "hist": hist, "m5": m5, "m10": m10, "m20": m20, "m60": m60,
+            "m60_rising": m60 > m60_prev, "dev20": dev20,
+            "vol_ratio": vol_ratio, "avg_vol": avg_vol,
+            "close_pos": close_pos, "atr": atr,
+            "pullback": pullback, "neckline": neckline,
+            "aligned": m5 > m10 > m20,
+            "above60": closes[i] > m60,
+        }
+    # Same-industry synchronised strengthening (candidate pool count).
+    ind_strong = {}
+    for code, t in tech.items():
+        if t["above60"] and t["aligned"]:
+            ind = (industry.get(code) or [None, None])[1]
+            if ind:
+                ind_strong[ind] = ind_strong.get(ind, 0) + 1
+
+    scored = []
+    for code, t in tech.items():
+        r, closes = t["r"], t["closes"]
+        i = len(t["bars"]) - 1
+        score, reasons, risks = 0.0, [], []
+        # --- trend ---
+        if t["above60"]:
+            score += 15; reasons.append("站上季線")
+        else:
+            score -= 20; risks.append("季線之下")
+        if t["m60_rising"]:
+            score += 10; reasons.append("季線翻揚")
+        else:
+            score -= 5
+        if t["aligned"]:
+            score += 15; reasons.append("5/10/20多頭排列")
+        elif t["m5"] > t["m20"]:
+            score += 6
+        if closes[i] > t["m20"]:
+            score += 8
+        dev = t["dev20"]
+        if 0 <= dev <= 5:
+            score += 6; reasons.append(f"MA20乖離{dev:.1f}%")
+        elif 5 < dev <= 8:
+            score += 2
+        elif dev > 8:
+            score -= 10; risks.append(f"乖離過大{dev:.0f}%")
+        # --- momentum (capped: no bonus for chasing limit-up) ---
+        score += max(-3, min(r["changePct"], 6)) * 2
+        vr = t["vol_ratio"]
+        if 1.2 <= vr <= 3:
+            score += min(vr, 3) * 3; reasons.append(f"量比{vr:.1f}倍")
+        elif vr > 5:
+            score -= 5; risks.append("量爆")
+        if t["close_pos"] > 0.8:
+            score += 5; reasons.append("收盤近最高")
+        elif t["close_pos"] < 0.3:
+            score -= 5; risks.append("收盤偏低")
+        if t["ks"][-2] <= t["ds"][-2] and t["ks"][-1] > t["ds"][-1]:
+            score += 5; reasons.append("KD黃金交叉")
+        if t["hist"][-1] > 0:
+            score += 5
+        if t["ks"][-1] > 85:
+            score -= 8; risks.append("KD過熱")
+        if t["pullback"]:
+            score += 15; reasons.append("突破後拉回量縮不破")
+        ind = (industry.get(code) or [None, None])[1]
+        sync = ind_strong.get(ind, 0) if ind else 0
+        if sync >= 2:
+            score += min(sync - 1, 4) * 3
+            reasons.append(f"{ind}族群{sync}檔同步")
+        # --- chips ---
+        chip = chips.get(code) or {}
+        inst5 = (chip.get("inst5") or {}).get("total")
+        avg_lots = t["avg_vol"] / 1000 if t["avg_vol"] else 0
+        if inst5 is not None and avg_lots:
+            ratio = inst5 / avg_lots
+            if inst5 > 0:
+                score += min(12, ratio * 12)
+                reasons.append(f"法人近5日買超{round(inst5)}張")
+            elif inst5 < 0:
+                score -= min(8, abs(ratio) * 8)
+                risks.append("法人近5日賣超")
+        inst_today = (INST_MAP.get(code) or (0, 0, 0, 0))[3]
+        if inst_today > 0:
+            score += 5; reasons.append(f"法人今日買超{round(inst_today)}張")
+        tdcc = chip.get("tdcc") or {}
+        big_chg = tdcc.get("changePctPt")
+        if big_chg is not None:
+            if big_chg > 0:
+                score += min(10, big_chg * 10)
+                reasons.append(f"千張大戶+{big_chg:.2f}百分點")
+            elif big_chg < -0.3:
+                score -= 5; risks.append("千張大戶下降")
+        margin = MARGIN_MAP.get(code)
+        if margin:
+            bal, delta = margin[0] or 0, margin[1] or 0
+            if delta > 1000 or (delta > 500 and bal
+                                and delta / bal > 0.05):
+                score -= 10; risks.append(f"融資暴增{round(delta)}張")
+            elif delta > 500:
+                score -= 3; risks.append(f"融資增{round(delta)}張")
+        # --- fundamentals ---
+        f = fund.get(code) or {}
+        rev_yoy, gm = f.get("revYoY"), f.get("grossMargin")
+        if rev_yoy is not None:
+            if rev_yoy > 20:
+                score += 10; reasons.append(f"月營收年增{rev_yoy:.0f}%")
+            elif rev_yoy > 0:
+                score += 5; reasons.append(f"月營收年增{rev_yoy:.0f}%")
             else:
-                score += 8; reasons.append("站上MA20")
-        if m5 and m20 and m5 > m20:
-            score += 8; reasons.append("MA5>MA20")
-        if ks[-2] <= ds[-2] and ks[-1] > ds[-1]:
-            score += 8; reasons.append("KD黃金交叉")
-        if hist[-2] <= 0 < hist[-1]:
-            score += 8; reasons.append("MACD柱翻正")
-        if closes[-1] >= max(b[4] for b in bars[-21:-1]):
-            score += 10; reasons.append("突破20日高")
-        if bars[-1][2] > bars[-1][3] and \
-                (closes[-1] - bars[-1][3]) / (bars[-1][2] - bars[-1][3]) > 0.9:
-            score += 4; reasons.append("收盤近最高")
-        if ks[-1] > 85:
-            score -= 8
-        scored.append(slim(r, score=round(score), reasons=reasons[:4]))
-        time.sleep(0.02)
+                score -= 5
+                if r["changePct"] > 3 or dev > 5:
+                    risks.append("題材未驗證：營收年減")
+        if gm is not None:
+            if gm >= 30:
+                score += 8; reasons.append(f"毛利率{gm:.0f}%")
+            elif gm >= 15:
+                score += 4
+            elif gm < 5:
+                score -= 4; risks.append(f"毛利率僅{gm:.0f}%")
+        op, net = f.get("opIncome"), f.get("netIncome")
+        if op is not None and net is not None and net > 0 \
+                and (op <= 0 or net > 1.5 * op):
+            score -= 10; risks.append("業外疑慮：淨利遠高於營業利益")
+        # --- type ---
+        wave = t["above60"] and t["m60_rising"] and t["aligned"] \
+            and sync >= 2
+        if wave and (big_chg or 0) > 0 and (rev_yoy or 0) > 0 \
+                and (inst5 or 0) > 0:
+            tag = "飆股候選"
+        elif t["pullback"]:
+            tag = "短線拉回"
+        elif wave:
+            tag = "波段"
+        else:
+            tag = "轉強觀察"
+        # --- risk levels (not target prices) ---
+        close, atr = closes[i], t["atr"]
+        defense = max(t["m20"], close - 1.5 * atr)
+        if defense >= close:
+            defense = close - atr
+        swing_low = min(x[3] for x in t["bars"][-20:])
+        invalid = min(swing_low, t["neckline"] or swing_low)
+        prior_high = max(x[2] for x in t["bars"][-21:-1])
+        trim = prior_high if prior_high > close else close + 2 * atr
+        risk = {"atr": round(atr, 2), "defense": round(defense, 2),
+                "invalid": round(invalid, 2),
+                "stress": round(close * 0.97, 2),
+                "trim": round(trim, 2)}
+        scored.append(slim(r, score=round(score), tag=tag,
+                           reasons=reasons[:6], risks=risks[:4],
+                           risk=risk))
     scored.sort(key=lambda r: -r["score"])
     return {"date": date, "leftTitle": "AI自動追蹤強勢股 Top 10",
             "left": scored[:10], "rightTitle": None, "right": [],
-            "note": "評分（滿分約 100）：今日漲幅、量比（對前20日均量）、突破/站上MA20、MA5>MA20、KD、MACD柱、突破20日高、收盤近最高；成交額1.5億以上個股，KD過熱扣分。僅供參考，非投資建議。"}
-
+            "note": ("新選股邏輯（不追突破第一根）：成交額1.5億以上取約120檔，"
+                     "站上翻揚季線、5/10/20多頭排列、MA20乖離>12%排除、"
+                     "8%以上扣分；類型分短線拉回（帶量突破後拉回頸線/均線"
+                     "量縮不破）、波段（季線翻揚＋多頭排列＋同產業同步轉強）、"
+                     "飆股候選（波段再加千張大戶週增、月營收年增、法人近5日"
+                     "買超）。籌碼以法人近5日、千張大戶週變化、融資增減替代"
+                     "（無分點/外內盤資料，不假裝）；融資與千張為最近一批/週"
+                     "資料，法人今日數於15:37批後才齊。基本面用官方月營收"
+                     "年增與季報毛利率（一般業別彙總，金融等無毛利率留空），"
+                     "淨利遠高於營業利益標業外疑慮，股價強但營收年減標題材"
+                     "未驗證。點進明細看風控位階（防守/失效/壓力/減碼區，"
+                     "非目標價）。僅供參考，非投資建議。")}
 
 
 def rsi14(closes):
@@ -2559,7 +2827,7 @@ def build_nsf(details):
             "mediaAsOf": "2026-12-08",
             "officialNote": "護盤期間官方不公布買進標的與金額，停止護盤後才公布成本與損益",
         },
-        "estimate": estimate,
+        "estimate": build_nsf_estimate(details),
         "estimateNote": ("以公開八大行庫日報每日買超/賣超前10名彙總推估，僅供參考："
                          "只計入前10名，實際進出更大；分點含一般客戶委託，"
                          "不等於國安基金實際持股。"),

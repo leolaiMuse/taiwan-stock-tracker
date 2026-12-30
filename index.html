@@ -72,7 +72,8 @@ canvas{width:100%;height:auto;display:block;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 .news a{color:var(--txt);text-decoration:none}.news a:hover{text-decoration:underline}
 .news li{margin:10px 0;line-height:1.5}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.chip{background:#2a2438;border:1px solid #4a3f6b;color:#d6c6ff;border-radius:999px;padding:3px 10px;font-size:13px;line-height:1.4}.score{display:inline-block;background:#3b2d5c;color:#e6dcff;border-radius:8px;padding:4px 10px;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.chip{background:#2a2438;border:1px solid #4a3f6b;color:#d6c6ff;border-radius:999px;padding:3px 10px;font-size:13px;line-height:1.4}.chip.risk{background:#3a1d22;border-color:#7a2e3a;color:#ffb3b4}
+.score{display:inline-block;background:#3b2d5c;color:#e6dcff;border-radius:8px;padding:4px 10px;font-weight:700}
 .limit-up{background:#e03131;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}.limit-dn{background:#0ca678;color:#fff;font-weight:700;border-radius:4px;padding:2px 8px;display:inline-block}
 .mkt{display:flex;gap:10px;overflow-x:auto;padding:12px 16px 2px;scrollbar-width:thin}
 .mcard{flex:0 0 auto;min-width:168px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
@@ -294,7 +295,7 @@ function rankTable(title,rows,total,extra,side){
   const body=rows.map((r,i)=>`<tr class="click" onclick="openDetail('${r.code}')">
     <td>${i+1}. <b>${esc(r.name)}</b> <span class="mut">${esc(r.code)} ${esc(r.market||"")}</span>
     ${r.tag?`<span class="tag">${esc(r.tag)}</span>`:""}
-    ${r.reasons&&r.reasons.length?`<div class="chips">${r.reasons.map(x=>`<span class="chip">${esc(x)}</span>`).join("")}</div><div class="small" style="margin-top:6px">成交量 ${fmt(r.volumeLots,0)}張・成交額 ${fmt(r.amountYi,1)}億</div>`:""}</td>
+    ${r.reasons&&r.reasons.length?`<div class="chips">${r.reasons.map(x=>`<span class="chip">${esc(x)}</span>`).join("")}${(r.risks||[]).map(x=>`<span class="chip risk">⚠ ${esc(x)}</span>`).join("")}</div><div class="small" style="margin-top:6px">成交量 ${fmt(r.volumeLots,0)}張・成交額 ${fmt(r.amountYi,1)}億</div>`:""}</td>
     <td>${r.isLimitUp?`<span class="limit-up">${fmt(r.close)}</span>`:r.isLimitDown?`<span class="limit-dn">${fmt(r.close)}</span>`:fmt(r.close)}</td>
     <td class="${cls(r.changePct)}">${r.changePct>0?"+":""}${fmt(r.changePct)}%</td>
     <td>${extra(r)}</td></tr>`).join("");
@@ -1240,6 +1241,17 @@ function openDetail(code){
      ${sig.length?sig.map(s=>`<div style="margin:8px 0"><span class="tag">${s[0]} ${s[1]}</span>
        <span class="small">${s[2]}　${s[3]}</span></div>`).join("")
        :`<div class="small">近20日無明顯型態訊號</div>`}
+     ${(()=>{const ai=((DATA.sections||{}).ai||{}).left||[];const a=ai.find(x=>x.code===code);
+       if(!a||!a.risk)return "";
+       const k=a.risk;
+       return `<h2 style="margin-top:20px">風控位階（AI強勢股）</h2>
+       <div class="boxes">
+         <div class="box"><span class="mut">防守價（MA20與收盤-1.5×ATR取高）</span><br><b>${fmt(k.defense)}</b></div>
+         <div class="box"><span class="mut">失效價（近20日低/頸線，跌破理由失效）</span><br><b>${fmt(k.invalid)}</b></div>
+         <div class="box"><span class="mut">大盤再跌3%壓力價</span><br><b>${fmt(k.stress)}</b>${k.stress<k.defense?' <span class="small">（低於防守價，先看防守）</span>':""}</div>
+         <div class="box"><span class="mut">反彈減碼區（近20日高附近）</span><br><b>${fmt(k.trim)}</b></div>
+       </div>
+       <div class="small">ATR20 ${fmt(k.atr)}・類型 ${esc(a.tag||"")}・分數 ${fmt(a.score,0)}${(a.risks||[]).length?"・風險："+a.risks.map(esc).join("、"):""}。風控位階非目標價，僅供參考，非投資建議。</div>`;})()}
      ${code==="大盤"?"":`<h2 style="margin-top:20px">籌碼摘要</h2>
      <div id="chipsBox">${d.chips?chipsHtml(d.chips):`<div class="small">籌碼資料載入中…</div>`}</div>`}
      ${compareHtml()}
