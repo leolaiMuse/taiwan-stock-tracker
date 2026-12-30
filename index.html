@@ -1197,7 +1197,15 @@ function openDetail(code){
   const w=DATA?(DATA.watchlist||[]).find(x=>x.code===code):null;
   const d=(DATA&&(DATA.details||{})[code])||w||
     (searchDetail&&searchDetail.code===code?searchDetail:null);
-  if(!d){alert("此檔尚無明細資料");return;}
+  if(!d){
+    // 明細缺失防呆：排行股若 details 沒生成，改用搜尋分片 K 線開明細
+    for(const sec of Object.values((DATA&&DATA.sections)||{}))
+      for(const side of ["left","right"]){
+        const r=(sec[side]||[]).find(x=>x.code===code);
+        if(r){openSearchStock([code,r.name,r.market||"",r.close,r.changePct]);return;}
+      }
+    alert("此檔尚無明細資料");return;
+  }
   const bars=d.bars||(w?w.bars:[]);
   const {ma,hist,ks,ds}=indicators(bars);const i=bars.length-1;
   const m5=ma(5,i),m20=ma(20,i);

@@ -3078,6 +3078,23 @@ def main():
         for _code, _d in _ex.map(_detail, sorted(codes.items())):
             if _d:
                 details[_code] = _d
+    # Retry missing ranking details once, sequentially: parallel Yahoo
+    # failures can trip the per-host circuit breaker and silently drop
+    # stocks that are actually fetchable (2026-12-30 AI榜 6檔缺明細).
+    missing = [c for c in codes if c not in details]
+    if missing:
+        print(f"details missing {len(missing)}: {missing}; retrying",
+              file=sys.stderr)
+        with _HOST_LOCK:
+            _HOST_FAILS.pop("query1.finance.yahoo.com", None)
+        for _code in missing:
+            _c, _d = _detail((_code, codes[_code]))
+            if _d:
+                details[_code] = _d
+        still = [c for c in codes if c not in details]
+        if still:
+            print(f"details still missing {len(still)}: {still}",
+                  file=sys.stderr)
     if details:
         data["details"] = details
 
