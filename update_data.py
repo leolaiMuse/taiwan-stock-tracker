@@ -2155,7 +2155,12 @@ def enrich_chips(details, old_details):
                 td = {**td, **{k: prev[k] for k in
                                ("prevDate", "prevPct", "changePctPt")
                                if k in prev}}
-        entry = {"inst5": inst5, "margin": margin.get(code), "tdcc": td}
+        inst_daily = [{"date": iso, "foreign": round(v[0]),
+                       "trust": round(v[1]), "dealer": round(v[2]),
+                       "total": round(v[0] + v[1] + v[2])}
+                      for iso, v in recs] or None
+        entry = {"inst5": inst5, "instDaily": inst_daily,
+                 "margin": margin.get(code), "tdcc": td}
         if not any(entry.values()):
             entry = old_chips.get(code)
             if not entry:
@@ -2548,11 +2553,8 @@ def build_compare(universe, stored, all_dates, date):
     sectors = {name: [hist.get(name, {}).get(d) for d in all_dates]
                for name in sorted(wanted)}
     now_iso = datetime.now(TPE).isoformat()
-    estimate = build_nsf_estimate(details)
     out = {
         "generatedAt": now_iso,
-        "updatedAt": now_iso,
-        "dataThrough": (estimate or {}).get("to"),
         "date": date,
         "dates": all_dates,
         "taiex": [hist["發行量加權股價指數"].get(d) for d in all_dates],
@@ -2769,6 +2771,16 @@ def build_nsf_estimate(details):
     rows = [h for h in hold.values() if h["lots"] > 0]
     rows.sort(key=lambda h: -h["costWan"])
     etf_prices = seed.get("etfPrices") or {}
+    # Latest official closes for every searchable stock (search.json is
+    # rebuilt earlier in the run); avoids stale/no price for small rows.
+    search_close = {}
+    try:
+        with open(SEARCH_PATH, encoding="utf-8") as f:
+            for r in json.load(f).get("stocks", []):
+                if len(r) >= 4 and r[3]:
+                    search_close[r[0]] = r[3]
+    except Exception:
+        pass
     out_rows = []
     for h in rows:
         price = None
@@ -2785,7 +2797,7 @@ def build_nsf_estimate(details):
                 except Exception:
                     continue
         if price is None:
-            price = etf_prices.get(h["code"])
+            price = search_close.get(h["code"]) or etf_prices.get(h["code"])
         market_yi = round(price * h["lots"] / 100000, 2) if price else None
         out_rows.append({
             "code": h["code"], "name": h["name"], "lots": round(h["lots"]),
@@ -2808,8 +2820,10 @@ def build_nsf_estimate(details):
         "daysCompiled": len(daily),
         "cumNetYi": round(sum(d["totalYi"] or 0 for d in daily), 1),
         "costYi": round(sum(r["costYi"] for r in out_rows), 1),
-        "marketYi": round(sum(r["marketYi"] or 0 for r in out_rows[:30]), 1),
-        "unrealizedYi": round(sum(r["unrealizedYi"] or 0 for r in out_rows[:30]), 2),
+        # Totals cover ALL holdings rows (was top-30 only, which made
+        # market/unrealized inconsistent with the all-rows cost total).
+        "marketYi": round(sum(r["marketYi"] or 0 for r in out_rows), 1),
+        "unrealizedYi": round(sum(r["unrealizedYi"] or 0 for r in out_rows), 2),
         "realizedYi": round(sum(h["realizedWan"] for h in hold.values()) / 10000, 3),
         "holdings": out_rows, "holdingsCount": len(out_rows),
         "daily": daily,
@@ -2928,14 +2942,9 @@ def main():
             data["sections"]["ai"] = ai_strong(rows, date)
         except Exception as e:
             print("AI strong failed:", e, file=sys.stderr)
-        try:
-            data["sections"]["rebound"] = section_rebound(rows, date)
-        except Exception as e:
-            print("rebound failed:", e, file=sys.stderr)
-        try:
-            data["sections"]["pullback"] = section_pullback(rows, date)
-        except Exception as e:
-            print("pullback failed:", e, file=sys.stderr)
+        # 破底反彈/高檔回檔分頁已移除（2026-12-30 用戶要求）
+        data["sections"].pop("rebound", None)
+        data["sections"].pop("pullback", None)
         try:
             data["market"] = build_market(rows, date, date_compact,
                                           old.get("market", {}),

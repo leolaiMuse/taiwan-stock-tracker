@@ -115,7 +115,7 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
   <div class="views"><span style="display:inline-flex;border-radius:4px;overflow:hidden;font-size:12px;line-height:22px"><span style="background:#23252f;color:#fff;padding:0 8px">瀏覽次數</span><span id="viewCount" style="background:#7c5cd6;color:#fff;padding:0 8px;font-weight:700">…</span></span></div>
 <script>fetch('https://finicounter.eu.org/counter?host=leolaimuse.github.io').then(r=>r.json()).then(d=>{document.getElementById('viewCount').textContent=(4063+(d.views||0)).toLocaleString('en-US')}).catch(()=>{document.getElementById('viewCount').textContent='4,065'})</script>
   <div class="sub" id="genAt">載入中…</div>
-  <div class="sub">平日盤後分批自動更新：14:37 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股、破底反彈、高檔回檔　・　15:37 三大法人買賣超　・　21:37 融資增減</div>
+  <div class="sub">平日盤後分批自動更新：14:37 成交量/成交額、漲停/跌停、指數貢獻、AI自動追蹤強勢股　・　15:37 三大法人買賣超　・　21:37 融資增減</div>
 </header>
 <section class="mkt" id="marketStrip" aria-label="大盤資訊"></section>
 <div class="topbar">
@@ -132,10 +132,10 @@ footer{color:var(--mut);font-size:13px;padding:20px;line-height:1.7}
 </main>
 <footer>
   資料來源：證交所／櫃買中心盤後公開資料、Yahoo Finance。排行上市＋上櫃個股合併，不含 ETF、權證、興櫃。
-  壓力／支撐區依波段高低點群聚計算，AI自動追蹤強勢股、破底反彈、高檔回檔為條件評分，僅供參考、非投資建議。紅漲綠跌。
+  壓力／支撐區依波段高低點群聚計算，AI自動追蹤強勢股為條件評分，僅供參考、非投資建議。紅漲綠跌。
 </footer>
 <script>
-const TABS=[["ai","AI自動追蹤強勢股"],["rebound","破底反彈候選"],["pullback","高檔回檔警戒"],["volume","成交量/成交額"],
+const TABS=[["ai","AI自動追蹤強勢股"],["volume","成交量/成交額"],
 ["limit","漲停/跌停"],["contribution","指數貢獻"],["inst","法人買賣超"],["margin","融資增減"]];
 let DATA=null, tab="ai", detailCode=null, rangeMonths=3;
 let curBars=null, curDetail=null, curMonthly=null, curWeekly=null, curMinute=null;
@@ -312,8 +312,6 @@ const EXTRAS={
   margin:[r=>`<span class="up">+${fmt(r.marginDeltaLots,0)}張</span><div class="small">餘額${fmt(r.marginBalanceLots,0)} 使用率${fmt(r.marginUsePct,1)}%</div>`,
           r=>`<span class="dn">${fmt(r.marginDeltaLots,0)}張</span><div class="small">餘額${fmt(r.marginBalanceLots,0)} 使用率${fmt(r.marginUsePct,1)}%</div>`],
   ai:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
-  rebound:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
-  pullback:[r=>`<span class="score">${fmt(r.score,0)}分</span>`,null],
 };
 function instTotalsHtml(sec){
   const t=sec.totals||((DATA.market||{}).inst&&DATA.market.inst.foreignYi!=null?DATA.market.inst:null);
@@ -1169,6 +1167,8 @@ function chipsHtml(ch){
   const pct=(v,d=2)=>v==null?"—":fmt(v,d)+"%";
   const td=ch.tdcc||{}, mg=ch.margin||{}, inst=ch.inst5||{};
   const tdChg=td.changePctPt==null?"":` <span class="${cls(td.changePctPt)}">較上週 ${td.changePctPt>0?"+":""}${fmt(td.changePctPt)}百分點</span>`;
+  const daily=(ch.instDaily||[]).slice().reverse();
+  const dailyHtml=daily.length?`<table style="margin:8px 0"><tr><th>日期</th><th>外資</th><th>投信</th><th>自營</th><th>合計</th></tr>${daily.map(d=>`<tr><td>${esc(String(d.date||"").slice(5).replace("-","/"))}</td><td>${lots(d.foreign)}</td><td>${lots(d.trust)}</td><td>${lots(d.dealer)}</td><td><b>${lots(d.total)}</b></td></tr>`).join("")}</table>`:"";
   return `<div class="chipgrid">
     <div class="box"><span class="mut">外資近5日</span><br>${lots(inst.foreign)}</div>
     <div class="box"><span class="mut">投信近5日</span><br>${lots(inst.trust)}</div>
@@ -1178,7 +1178,8 @@ function chipsHtml(ch){
     <div class="box"><span class="mut">券資比</span><br>${pct(mg.shortRatioPct)}<div class="small">融券餘額 ${fmt(mg.shortBalanceLots,0)}張</div></div>
     <div class="box"><span class="mut">千張大戶持股</span><br>${pct(td.bigHolderPct)}${tdChg}<div class="small">集保 ${esc(td.date||"—")}</div></div>
   </div>
-  <div class="small">法人近5日買賣超累計${inst.from?`（${esc(inst.from)}～${esc(inst.to)}，${inst.days}個交易日）`:""}；融資／融券${mg.date?`（${esc(mg.date)}）`:""}；千張大戶為集保股權分散表持股1,000張以上（第15級距）占集保庫存比例，每週更新。來源：證交所／櫃買中心／集保結算所。</div>`;
+  ${dailyHtml}
+  <div class="small">法人近5日每日買賣超（張）與累計${inst.from?`（${esc(inst.from)}～${esc(inst.to)}，${inst.days}個交易日）`:""}；融資／融券${mg.date?`（${esc(mg.date)}）`:""}；千張大戶為集保股權分散表持股1,000張以上（第15級距）占集保庫存比例，每週更新。來源：證交所／櫃買中心／集保結算所。</div>`;
 }
 let CHIPS=null,chipsLoading=null;
 function loadChipsInto(code){
